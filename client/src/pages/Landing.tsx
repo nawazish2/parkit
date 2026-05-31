@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import AppFooter from '@/components/AppFooter';
 
 const Landing: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -344,6 +345,8 @@ const Landing: React.FC = () => {
           </div>
         </div>
       </section>
+
+      <AppFooter />
     </div>
   );
 };
