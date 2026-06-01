@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { io } from 'socket.io-client';
-import { Car, CheckCircle2, XCircle, Loader2, Wifi, WifiOff, RefreshCw, AlertTriangle } from 'lucide-react';
+import { Car, XCircle, Loader2, Wifi, WifiOff, RefreshCw, AlertTriangle } from 'lucide-react';
 import api from '../api/axios';
 import type { Slot } from '../types';
 
@@ -24,7 +24,7 @@ const SlotGrid: React.FC<Props> = ({ lotId, selectedSlot, onSelectSlot, isOwner 
     try {
       const res = await api.get(`/slots/lot/${lotId}`);
       setSlots(res.data);
-      setConflictSlotId(null); // clear any prior conflict on manual refresh
+      setConflictSlotId(null);
     } catch (err) {
       console.error('Failed to fetch slots', err);
     } finally {
@@ -58,7 +58,6 @@ const SlotGrid: React.FC<Props> = ({ lotId, selectedSlot, onSelectSlot, isOwner 
         )
       );
 
-      // Real-time conflict detection for the driver's selected slot
       if (selectedSlot && updatedSlotId === selectedSlot.id && !isAvailable && !isOwner) {
         setConflictSlotId(updatedSlotId);
         onConflict?.();
@@ -78,9 +77,9 @@ const SlotGrid: React.FC<Props> = ({ lotId, selectedSlot, onSelectSlot, isOwner 
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 bg-[#111118] border border-white/[0.06] rounded-xl min-h-[300px]">
-        <Loader2 className="w-8 h-8 text-blue-500 animate-spin mb-3" />
-        <p className="text-slate-400 text-sm">Loading live parking grid...</p>
+      <div className="flex flex-col items-center justify-center py-20 bg-[#14110F] border border-white/[0.06] rounded-2xl min-h-[300px]">
+        <Loader2 className="w-7 h-7 text-orange-500 animate-spin mb-3" />
+        <p className="text-stone-500 text-sm">Loading live grid…</p>
       </div>
     );
   }
@@ -91,44 +90,46 @@ const SlotGrid: React.FC<Props> = ({ lotId, selectedSlot, onSelectSlot, isOwner 
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-white/[0.06] bg-[#111118]">
-        <div>
-          <h3 className="text-base font-semibold text-white flex items-center gap-2">
-            <Car className="w-4 h-4 text-blue-500" />
-            Live Slot Availability
-          </h3>
-          <p className="text-xs text-slate-400 mt-0.5">
-            <span className="text-emerald-500 font-semibold">{availableCount}</span> available ·{' '}
-            <span className="text-rose-500 font-semibold">{occupiedCount}</span> occupied
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-white/[0.06] bg-[#14110F]">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500/20 to-orange-500/20 border border-orange-500/20 flex items-center justify-center">
+            <Car className="w-4 h-4 text-orange-400" strokeWidth={2} />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-stone-50">Live availability</h3>
+            <p className="text-xs text-stone-500 mt-0.5">
+              <span className="text-emerald-400 font-medium">{availableCount}</span> available ·{' '}
+              <span className="text-stone-400 font-medium">{occupiedCount}</span> occupied
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3 text-xs flex-wrap">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            <span className="text-slate-300">Available</span>
+        <div className="flex items-center gap-2 text-xs flex-wrap">
+          <div className="flex items-center gap-1.5 px-2 py-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="text-stone-400">Free</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-rose-500" />
-            <span className="text-slate-300">Occupied</span>
+          <div className="flex items-center gap-1.5 px-2 py-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-stone-500" />
+            <span className="text-stone-400">Taken</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-blue-500" />
-            <span className="text-slate-300">Selected</span>
+          <div className="flex items-center gap-1.5 px-2 py-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-gradient-to-r from-amber-400 to-orange-500" />
+            <span className="text-stone-400">Selected</span>
           </div>
-          <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[10px] font-semibold ${
+          <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-medium ${
             isConnected
-              ? 'bg-blue-500/15 border-blue-500/25 text-blue-400'
-              : 'bg-amber-500/15 border-amber-500/25 text-amber-400'
+              ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+              : 'bg-amber-500/10 border-amber-500/20 text-amber-400'
           }`}>
             {isConnected
-              ? <><Wifi className="w-3 h-3" /> Live Sync</>
-              : <><WifiOff className="w-3 h-3" /> Reconnecting...</>
+              ? <><Wifi className="w-3 h-3" /> Live</>
+              : <><WifiOff className="w-3 h-3" /> Reconnecting</>
             }
           </div>
           <button
             onClick={fetchSlots}
-            className="p-1.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/[0.06] text-slate-400 hover:text-white transition-colors"
+            className="w-7 h-7 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] text-stone-400 hover:text-stone-100 transition-colors flex items-center justify-center"
             title="Refresh slots"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -137,31 +138,24 @@ const SlotGrid: React.FC<Props> = ({ lotId, selectedSlot, onSelectSlot, isOwner 
       </div>
 
       {conflictSlotId && (
-        <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 animate-fadeIn">
-          <AlertTriangle className="w-3.5 h-3.5" />
-          The slot you selected was just taken by someone else. Please pick another.
+        <div className="flex items-center gap-2.5 rounded-xl border border-rose-500/20 bg-rose-500/5 px-4 py-3 text-xs text-rose-300 animate-fadeIn">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          That slot was just taken. Please pick another one.
         </div>
       )}
 
-      <div className="p-2.5 flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#111118]">
-        <span className="text-xs text-slate-400 font-medium shrink-0">Occupancy</span>
-        <div className="flex-1 h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+      <div className="p-3 flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#0F0D0B]">
+        <span className="text-xs text-stone-500 font-medium shrink-0">Occupancy</span>
+        <div className="flex-1 h-1 bg-white/[0.04] rounded-full overflow-hidden">
           <div
-            className="h-full rounded-full transition-all duration-500"
-            style={{
-              width: `${occupancyPct}%`,
-              backgroundColor: occupancyPct > 80
-                ? '#ef4444'
-                : occupancyPct > 50
-                ? '#f97316'
-                : '#10b981',
-            }}
+            className="h-full rounded-full transition-all duration-500 bg-gradient-to-r from-amber-500 to-orange-500"
+            style={{ width: `${occupancyPct}%` }}
           />
         </div>
-        <span className="text-xs font-semibold text-white shrink-0">{occupancyPct}%</span>
+        <span className="text-xs font-semibold text-stone-100 shrink-0 tabular-nums">{occupancyPct}%</span>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 p-4 rounded-xl border border-white/[0.06] bg-[#070710]">
+      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-5 gap-2 p-3 rounded-2xl border border-white/[0.06] bg-[#0A0807]">
         {slots.map(slot => {
           const isSelected = selectedSlot?.id === slot.id;
           return (
@@ -175,35 +169,40 @@ const SlotGrid: React.FC<Props> = ({ lotId, selectedSlot, onSelectSlot, isOwner 
                 }
               }}
               disabled={!slot.isAvailable && !isOwner}
-              className={`relative h-24 rounded-lg p-2.5 flex flex-col items-center justify-between transition-colors border ${
+              className={`relative h-24 rounded-xl p-2.5 flex flex-col items-center justify-between transition-all border ${
                 isSelected
-                  ? 'bg-blue-600/20 border-blue-500 text-white ring-2 ring-blue-500/40'
+                  ? 'bg-gradient-to-br from-amber-500/15 to-orange-500/15 border-orange-500/50 text-stone-50 shadow-[0_0_0_3px_rgba(249,115,22,0.15)]'
                   : !slot.isAvailable
-                  ? `bg-rose-500/10 border-rose-500/25 text-rose-300 ${isOwner ? 'cursor-pointer hover:border-rose-500/40' : 'cursor-not-allowed opacity-50'}`
-                  : 'bg-emerald-500/10 border-emerald-500/25 hover:border-emerald-500/40 text-emerald-300 cursor-pointer'
+                  ? `bg-white/[0.01] border-white/[0.04] text-stone-600 ${isOwner ? 'cursor-pointer hover:border-white/[0.08]' : 'cursor-not-allowed'}`
+                  : 'bg-white/[0.02] border-white/[0.06] hover:border-orange-500/30 hover:bg-white/[0.04] text-stone-300 cursor-pointer'
               }`}
             >
               <div className="w-full flex items-center justify-between">
-                <span className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded ${
-                  isSelected ? 'bg-blue-500/30 text-white' : 'bg-white/10 text-slate-300'
+                <span className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded ${
+                  isSelected ? 'bg-orange-500/20 text-orange-300' : 'bg-white/[0.04] text-stone-500'
                 }`}>
                   {slot.slotNumber}
                 </span>
                 {slot.isAvailable ? (
-                  <CheckCircle2 className={`w-3.5 h-3.5 ${isSelected ? 'text-blue-400' : 'text-emerald-500'}`} />
+                  isSelected
+                    ? <div className="w-2 h-2 rounded-full bg-gradient-to-r from-amber-400 to-orange-500" />
+                    : <div className="w-1.5 h-1.5 rounded-full bg-emerald-500/70" />
                 ) : (
-                  <XCircle className="w-3.5 h-3.5 text-rose-500" />
+                  <XCircle className="w-3 h-3 text-stone-600" strokeWidth={2.5} />
                 )}
               </div>
 
               <Car
-                className={`w-7 h-8 transition-colors ${
-                  isSelected ? 'text-blue-300' : !slot.isAvailable ? 'text-rose-400/50' : 'text-emerald-500'
+                className={`w-6 h-7 transition-colors ${
+                  isSelected ? 'text-orange-400' : !slot.isAvailable ? 'text-stone-700' : 'text-stone-500'
                 }`}
+                strokeWidth={1.5}
               />
 
-              <span className={`text-[10px] font-medium ${isSelected ? 'text-blue-300' : !slot.isAvailable ? 'text-rose-400/70' : 'text-emerald-500/80'}`}>
-                {slot.isAvailable ? (isSelected ? 'Selected' : 'Available') : 'Occupied'}
+              <span className={`text-[9px] font-medium tracking-wide uppercase ${
+                isSelected ? 'text-orange-300' : !slot.isAvailable ? 'text-stone-600' : 'text-stone-500'
+              }`}>
+                {slot.isAvailable ? (isSelected ? 'Selected' : 'Free') : 'Taken'}
               </span>
             </button>
           );

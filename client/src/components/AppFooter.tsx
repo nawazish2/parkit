@@ -1,8 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Car, ShieldCheck, Sparkles, ArrowRight, Mail } from 'lucide-react';
+import { Car, ArrowRight, Mail } from 'lucide-react';
 
-// Custom SVG Social Icons (since lucide-react brand icons are not available in newer versions)
 const GithubIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
   <svg
     xmlns="http://www.w3.org/2000/svg"
@@ -62,104 +61,85 @@ const AppFooter: React.FC = () => {
 
   const handleSubscribe = (e: React.FormEvent) => {
     e.preventDefault();
-    // Newsletter subscription mock handler
     alert('Thank you for subscribing to ParkIt updates!');
   };
 
   return (
-    <footer className="relative border-t border-white/[0.06] bg-[#07070B] overflow-hidden">
-      {/* Visual Accent Glows */}
-      <div className="pointer-events-none absolute bottom-0 left-1/4 h-[250px] w-[250px] rounded-full bg-blue-600/5 blur-[100px]" />
-      <div className="pointer-events-none absolute top-0 right-1/4 h-[200px] w-[200px] rounded-full bg-cyan-500/5 blur-[80px]" />
-      
-      {/* Top Gradient Border Detail */}
-      <div className="absolute top-0 left-1/2 h-[1px] w-full max-w-7xl -translate-x-1/2 bg-gradient-to-r from-transparent via-blue-500/30 to-transparent" />
+    <footer className="relative border-t border-white/[0.06] bg-[#070605] overflow-hidden">
+      <div className="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 h-64 w-[600px] rounded-full bg-orange-600/[0.06] blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-20 right-0 h-72 w-72 rounded-full bg-amber-500/[0.05] blur-3xl" />
 
-      <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl px-5 py-16 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-12 lg:grid-cols-5">
-          
-          {/* Brand Column */}
-          <div className="lg:col-span-2 space-y-6">
-            <div className="flex items-center gap-2.5 text-white">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 shadow-[0_0_15px_rgba(37,99,235,0.45)]">
-                <Car className="h-5 w-5 text-white" />
+          <div className="lg:col-span-2 space-y-5">
+            <div className="flex items-center gap-2.5 text-stone-50">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center shadow-[0_0_20px_-5px_rgba(249,115,22,0.5)]">
+                <Car className="w-4 h-4 text-white" strokeWidth={2.5} />
               </div>
-              <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-white to-slate-200 bg-clip-text text-transparent">
-                ParkIt
-              </span>
+              <span className="text-base font-bold tracking-tight">ParkIt</span>
             </div>
-            <p className="max-w-xs text-sm leading-relaxed text-slate-400">
-              Smart parking infrastructure for modern drivers and lot owners. Instant slots, seamless payments, and real-time operations dashboards.
+            <p className="max-w-xs text-sm leading-relaxed text-stone-400">
+              Smart parking infrastructure for modern drivers and lot owners. Real-time slots, seamless payments, and a dashboard that actually works.
             </p>
-            <div className="flex items-center gap-4 text-slate-500">
-              <a href="https://twitter.com" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors animate-fade-in" aria-label="Twitter">
-                <TwitterIcon className="h-5 w-5" />
-              </a>
-              <a href="https://github.com" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors animate-fade-in" aria-label="GitHub">
-                <GithubIcon className="h-5 w-5" />
-              </a>
-              <a href="https://linkedin.com" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors animate-fade-in" aria-label="LinkedIn">
-                <LinkedinIcon className="h-5 w-5" />
-              </a>
+            <div className="flex items-center gap-1 text-stone-500">
+              {[
+                { Icon: TwitterIcon, label: 'Twitter', href: 'https://twitter.com' },
+                { Icon: GithubIcon, label: 'GitHub', href: 'https://github.com' },
+                { Icon: LinkedinIcon, label: 'LinkedIn', href: 'https://linkedin.com' },
+              ].map(({ Icon, label, href }) => (
+                <a
+                  key={label}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] flex items-center justify-center text-stone-500 hover:text-stone-50 hover:border-white/[0.12] transition-colors"
+                  aria-label={label}
+                >
+                  <Icon className="h-4 w-4" />
+                </a>
+              ))}
             </div>
           </div>
 
-          {/* Links Grid */}
           <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:col-span-3">
             <div>
-              <h3 className="text-sm font-semibold text-white tracking-wider uppercase">Product</h3>
+              <h3 className="text-xs font-semibold text-stone-200 tracking-wider uppercase">Product</h3>
               <ul className="mt-4 space-y-2.5">
-                <li>
-                  <Link to="/search" className="text-sm text-slate-400 hover:text-white transition-colors">Search Lots</Link>
-                </li>
-                <li>
-                  <Link to="/bookings" className="text-sm text-slate-400 hover:text-white transition-colors">Live Bookings</Link>
-                </li>
-                <li>
-                  <a href="#features" className="text-sm text-slate-400 hover:text-white transition-colors">Features</a>
-                </li>
-                <li>
-                  <a href="#dashboard" className="text-sm text-slate-400 hover:text-white transition-colors">Operations</a>
-                </li>
+                <li><Link to="/search" className="text-sm text-stone-400 hover:text-stone-50 transition-colors">Search Lots</Link></li>
+                <li><Link to="/bookings" className="text-sm text-stone-400 hover:text-stone-50 transition-colors">Live Bookings</Link></li>
+                <li><a href="#features" className="text-sm text-stone-400 hover:text-stone-50 transition-colors">Features</a></li>
+                <li><a href="#dashboard" className="text-sm text-stone-400 hover:text-stone-50 transition-colors">Operations</a></li>
               </ul>
             </div>
 
             <div>
-              <h3 className="text-sm font-semibold text-white tracking-wider uppercase">Solutions</h3>
+              <h3 className="text-xs font-semibold text-stone-200 tracking-wider uppercase">Solutions</h3>
               <ul className="mt-4 space-y-2.5">
-                <li>
-                  <a href="#roles" className="text-sm text-slate-400 hover:text-white transition-colors">For Drivers</a>
-                </li>
-                <li>
-                  <a href="#roles" className="text-sm text-slate-400 hover:text-white transition-colors">For Lot Owners</a>
-                </li>
-                <li>
-                  <a href="#" className="text-sm text-slate-400 hover:text-white transition-colors">Valet Integration</a>
-                </li>
-                <li>
-                  <a href="#" className="text-sm text-slate-400 hover:text-white transition-colors">Enterprise API</a>
-                </li>
+                <li><a href="#roles" className="text-sm text-stone-400 hover:text-stone-50 transition-colors">For Drivers</a></li>
+                <li><a href="#roles" className="text-sm text-stone-400 hover:text-stone-50 transition-colors">For Lot Owners</a></li>
+                <li><a href="#" className="text-sm text-stone-400 hover:text-stone-50 transition-colors">Valet Integration</a></li>
+                <li><a href="#" className="text-sm text-stone-400 hover:text-stone-50 transition-colors">Enterprise API</a></li>
               </ul>
             </div>
 
             <div className="col-span-2 sm:col-span-1">
-              <h3 className="text-sm font-semibold text-white tracking-wider uppercase">Newsletter</h3>
-              <p className="mt-4 text-xs text-slate-400 leading-relaxed">
-                Stay updated with the latest in parking convenience and operations.
+              <h3 className="text-xs font-semibold text-stone-200 tracking-wider uppercase">Stay in the loop</h3>
+              <p className="mt-4 text-xs text-stone-500 leading-relaxed">
+                Product updates, urban mobility news, and parking insights. No spam.
               </p>
-              <form onSubmit={handleSubscribe} className="mt-3 flex flex-col sm:flex-row gap-2 max-w-md sm:max-w-none">
-                <div className="relative flex-grow">
-                  <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <form onSubmit={handleSubscribe} className="mt-3 flex gap-2">
+                <div className="relative flex-1">
+                  <Mail className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-600" />
                   <input
                     type="email"
                     required
-                    placeholder="Enter your email"
-                    className="w-full rounded-lg border border-white/[0.08] bg-white/[0.03] py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 outline-none transition-all focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    placeholder="you@email.com"
+                    className="w-full rounded-lg border border-white/[0.06] bg-white/[0.02] py-2 pl-9 pr-3 text-xs text-stone-100 placeholder-stone-600 outline-none transition-all focus:border-orange-500/50 focus:bg-white/[0.04]"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition-all hover:bg-blue-500 active:scale-[0.98]"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-gradient-to-b from-amber-500 to-orange-600 px-3 py-2 text-xs font-semibold text-white transition-all hover:from-amber-400 hover:to-orange-500 shadow-[0_0_20px_-5px_rgba(249,115,22,0.5)] active:scale-[0.98]"
                 >
                   Join
                   <ArrowRight className="h-3 w-3" />
@@ -167,37 +147,19 @@ const AppFooter: React.FC = () => {
               </form>
             </div>
           </div>
-
         </div>
 
-        {/* Bottom Section */}
         <div className="mt-16 border-t border-white/[0.06] pt-8 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/20 bg-blue-500/10 px-3 py-1 text-xs text-blue-300">
-              <Sparkles className="h-3.5 w-3.5" />
-              Live Slot Sync
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-300">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Secure Booking
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-6 text-xs text-slate-500">
-            <span>© {year} ParkIt. All rights reserved.</span>
-            <div className="flex items-center gap-4">
-              <a href="#" className="hover:text-white transition-colors">Privacy Policy</a>
-              <a href="#" className="hover:text-white transition-colors">Terms of Service</a>
-              <a href="#" className="hover:text-white transition-colors">Cookies</a>
-            </div>
+          <span className="text-xs text-stone-500">© {year} ParkIt. Crafted for cities that move.</span>
+          <div className="flex items-center gap-5 text-xs text-stone-500">
+            <a href="#" className="hover:text-stone-200 transition-colors">Privacy</a>
+            <a href="#" className="hover:text-stone-200 transition-colors">Terms</a>
+            <a href="#" className="hover:text-stone-200 transition-colors">Cookies</a>
           </div>
         </div>
-
       </div>
     </footer>
   );
 };
 
 export default AppFooter;
-
-

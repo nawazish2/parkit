@@ -1,5 +1,4 @@
 import React from 'react';
-import { Card, CardContent } from '@/components/ui/card';
 
 type EmptyStateCardProps = {
   icon?: React.ReactNode;
@@ -11,14 +10,14 @@ type EmptyStateCardProps = {
 
 const EmptyStateCard: React.FC<EmptyStateCardProps> = ({ icon, title, description, action, className = '' }) => {
   return (
-    <Card className={`p-10 text-center space-y-3 border-white/[0.06] bg-[#111118] rounded-xl ${className}`}>
-      <CardContent className="p-0 space-y-3">
-        {icon ? <div className="mx-auto">{icon}</div> : null}
-        <h3 className="text-lg font-semibold text-white">{title}</h3>
-        {description ? <p className="text-slate-400 text-xs leading-relaxed max-w-sm mx-auto">{description}</p> : null}
-        {action ? <div className="pt-1">{action}</div> : null}
-      </CardContent>
-    </Card>
+    <div className={`p-10 text-center space-y-4 border border-dashed border-white/[0.08] bg-white/[0.01] rounded-2xl ${className}`}>
+      {icon ? <div className="mx-auto w-fit">{icon}</div> : null}
+      <div className="space-y-1">
+        <h3 className="text-base font-semibold text-stone-50">{title}</h3>
+        {description ? <p className="text-stone-500 text-xs leading-relaxed max-w-sm mx-auto">{description}</p> : null}
+      </div>
+      {action ? <div className="pt-1">{action}</div> : null}
+    </div>
   );
 };
 

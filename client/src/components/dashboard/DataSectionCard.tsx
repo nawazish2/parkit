@@ -1,5 +1,4 @@
 import React from 'react';
-import { Card, CardDescription, CardTitle } from '@/components/ui/card';
 
 type DataSectionCardProps = {
   title: React.ReactNode;
@@ -30,26 +29,28 @@ const DataSectionCard: React.FC<DataSectionCardProps> = ({
     gradient === 'none'
       ? ''
       : gradient === 'diagonal'
-        ? 'bg-gradient-to-br from-white/[0.03] to-transparent'
-        : 'bg-gradient-to-b from-white/[0.03] to-transparent';
+        ? 'bg-gradient-to-br from-white/[0.02] to-transparent'
+        : 'bg-gradient-to-b from-white/[0.02] to-transparent';
 
   return (
-    <Card className={`p-6 border-white/[0.06] bg-[#111118] relative overflow-hidden rounded-xl ${className}`}>
+    <section className={`relative overflow-hidden rounded-2xl border border-white/[0.06] bg-[#14110F] p-6 ${className}`}>
       {gradient !== 'none' && <div className={`pointer-events-none absolute inset-0 ${gradientClass}`} />}
-      <div className={`relative z-10 ${headerClassName}`}>
-        <div className="flex items-center justify-between gap-3 mb-4">
-          <div>
-            <CardTitle className={`text-lg font-bold text-white flex items-center gap-2 ${titleClassName}`}>
-              {icon}
-              {title}
-            </CardTitle>
-            {description ? <CardDescription className="text-xs text-slate-400 mt-0.5">{description}</CardDescription> : null}
+      <div className={`relative ${headerClassName}`}>
+        {(title || actions) && (
+          <div className="flex items-center justify-between gap-3 mb-5">
+            <div>
+              <div className={`text-base font-semibold text-stone-50 flex items-center gap-2 ${titleClassName}`}>
+                {icon}
+                {title}
+              </div>
+              {description ? <p className="text-xs text-stone-500 mt-1 leading-relaxed">{description}</p> : null}
+            </div>
+            {actions}
           </div>
-          {actions}
-        </div>
+        )}
         <div className={bodyClassName}>{children}</div>
       </div>
-    </Card>
+    </section>
   );
 };
 

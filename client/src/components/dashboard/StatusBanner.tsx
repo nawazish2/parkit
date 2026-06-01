@@ -12,10 +12,10 @@ const StatusBanner: React.FC<StatusBannerProps> = ({ variant, message }) => {
     <div
       role={isError ? undefined : 'status'}
       aria-live={isError ? undefined : 'polite'}
-      className={`px-4 py-3 rounded-lg flex items-center gap-2 text-sm ${
+      className={`px-4 py-3 rounded-xl flex items-center gap-2.5 text-sm ${
         isError
-          ? 'bg-rose-500/10 border border-rose-500/20 text-rose-400'
-          : 'bg-blue-500/10 border border-blue-500/20 text-blue-300'
+          ? 'bg-rose-500/[0.07] border border-rose-500/20 text-rose-300'
+          : 'bg-orange-500/[0.07] border border-orange-500/20 text-orange-300'
       }`}
     >
       {isError ? <AlertTriangle className="w-4 h-4 shrink-0" /> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
