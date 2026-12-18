@@ -1,908 +1,741 @@
-import React, { useState, useEffect } from 'react';
-import { io } from 'socket.io-client';
-import {
-  BarChart as RechartsBarChart, Bar, XAxis, YAxis, Tooltip,
-  ResponsiveContainer, CartesianGrid, Cell,
-} from 'recharts';
-import {
-  BarChart3, Plus, DollarSign, Percent, Calendar,
-  CheckCircle2, Loader2, Building2, RefreshCw, AlertTriangle,
-  TrendingUp, Package, Sparkles, ArrowUpRight,
-} from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import Navbar from '../components/Navbar';
-import AppFooter from '../components/AppFooter';
-import DashboardHeader from '../components/dashboard/DashboardHeader';
-import KpiCard from '../components/dashboard/KpiCard';
-import StatusBanner from '../components/dashboard/StatusBanner';
-import EmptyStateCard from '../components/dashboard/EmptyStateCard';
-import DataSectionCard from '../components/dashboard/DataSectionCard';
+import React, { Suspense, lazy, useCallback, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { Camera, LogOut } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useLotSocket } from '../hooks/useLotSocket';
+import { StatusPill } from '../components/StatusPill';
 import api from '../api/axios';
-import type { ParkingLot } from '../types';
+import type { GatePassInspection, OwnerStats } from '../types';
+import { formatShortTime } from '../utils/time';
+import { getApiErrorMessage } from '../utils/errors';
 
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { useToast } from '@/components/ui/toast';
-
-interface OwnerStats {
-  revenue: number;
-  totalBookings: number;
-  occupancyRate: number;
-  chartData: { date: string; revenue: number }[];
-  recentBookings: any[];
-  lots: ParkingLot[];
-}
-
-const CustomTooltip = ({ active, payload, label }: any) => {
-  if (active && payload && payload.length) {
-    const dateStr = label ? new Date(label).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
-    return (
-      <div className="bg-[#14110F] border border-white/[0.08] px-3.5 py-2.5 shadow-2xl rounded-xl flex flex-col gap-1 z-50">
-        <p className="text-[10px] uppercase font-semibold tracking-wider text-stone-500">{dateStr || label}</p>
-        <div className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-orange-500" />
-          <p className="text-sm font-bold text-orange-400 tabular-nums">₹{payload[0].value.toFixed(0)}</p>
-        </div>
-      </div>
-    );
-  }
-  return null;
-};
+const CameraQrScanner = lazy(() => import('../components/CameraQrScanner'));
 
 const OwnerDashboard: React.FC = () => {
+  const { user, token, logout } = useAuth();
   const navigate = useNavigate();
-  const { toast } = useToast();
-  const [stats, setStats] = useState<OwnerStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [refreshing, setRefreshing] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  const [feedback, setFeedback] = useState('');
-  const [isLiveConnected, setIsLiveConnected] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [lastBookingAt, setLastBookingAt] = useState<Date | null>(null);
-  const [recentBookingFlash, setRecentBookingFlash] = useState(false);
-  const [statsFlash, setStatsFlash] = useState(false);
-  const [newBookingsCount, setNewBookingsCount] = useState(0);
+  const queryClient = useQueryClient();
 
-  const [showModal, setShowModal] = useState(false);
-  const [showBookingsModal, setShowBookingsModal] = useState(false);
-  const [bookingSearch, setBookingSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [lotFilter, setLotFilter] = useState('all');
-  const [newLot, setNewLot] = useState({
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  // Gate QR Verifier state
+  const [qrInput, setQrInput] = useState('');
+  const [scannedPass, setScannedPass] = useState<GatePassInspection | null>(null);
+  const [gateBusy, setGateBusy] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+
+  // Register Lot Modal state
+  const [showCreateLot, setShowCreateLot] = useState(false);
+  const [lotForm, setLotForm] = useState({
     name: '',
     address: '',
-    city: '',
-    pricePerHour: 50,
-    amenities: 'CCTV, 24/7 Security, Valet',
+    city: 'Delhi',
+    latitude: '28.6315',
+    longitude: '77.2167',
+    pricePerHour: '60',
+    capacity: '20',
+    amenities: 'EV 22kW, Covered Roof, 24/7 CCTV',
   });
   const [creatingLot, setCreatingLot] = useState(false);
-  const [lotError, setLotError] = useState('');
 
-  const handleCancelBooking = async (bookingId: string) => {
-    try {
-      await api.post(`/bookings/${bookingId}/cancel`);
-      toast({ title: 'Booking cancelled', description: 'The slot has been released.', variant: 'success' });
-      await fetchStats(true);
-    } catch (err: any) {
-      toast({ title: 'Cancel failed', description: err.response?.data?.message || 'Could not cancel booking', variant: 'error' });
-    }
-  };
+  const { data: stats, isLoading } = useQuery({
+    queryKey: ['owner-stats', page, statusFilter],
+    queryFn: async () =>
+      (
+        await api.get<OwnerStats>('/owner/stats', {
+          params: { page, limit: 10, status: statusFilter },
+        })
+      ).data,
+  });
 
-  const handleCompleteBooking = async (bookingId: string) => {
+  const lotIds = useMemo(() => (stats?.lots || []).map((l) => l.id), [stats?.lots]);
+
+  const handleRealtimeRefresh = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ['owner-stats'] });
+  }, [queryClient]);
+
+  const { isConnected } = useLotSocket({
+    lotIds,
+    token,
+    joinOwnerRoom: true,
+    onBayUpdate: handleRealtimeRefresh,
+    onOwnerEvent: (ev, payload) => {
+      setNotice(`LIVE EVENT (${ev}): Bay ${payload.slotNumber || ''} updated.`);
+      handleRealtimeRefresh();
+    },
+  });
+
+  const handleCompleteBooking = async (bookingId: number) => {
+    setError('');
     try {
       await api.put(`/bookings/${bookingId}/complete`);
-      toast({ title: 'Booking completed', description: 'Slot released and marked as completed.', variant: 'success' });
-      await fetchStats(true);
-    } catch (err: any) {
-      toast({ title: 'Complete failed', description: err.response?.data?.message || 'Could not complete booking', variant: 'error' });
+      setNotice(`Booking #${bookingId} marked COMPLETED — revenue preserved and bay released.`);
+      handleRealtimeRefresh();
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to complete booking'));
     }
   };
 
-  const fetchStats = async (silent = false) => {
-    if (!silent) setLoading(true);
-    else setRefreshing(true);
+  const handleCancelBooking = async (bookingId: number) => {
     setError('');
-    setFeedback('');
     try {
-      const res = await api.get('/owner/stats');
-      setStats(res.data);
-      if (silent) setFeedback('Dashboard refreshed.');
-    } catch (err) {
-      console.error('Failed to fetch owner stats', err);
-      setError('Failed to load dashboard. Please refresh.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      await api.put(`/bookings/${bookingId}/cancel`);
+      setNotice(`Booking #${bookingId} cancelled and bay released.`);
+      handleRealtimeRefresh();
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to cancel booking'));
     }
   };
 
-  useEffect(() => {
-    fetchStats();
-    setMounted(true);
-  }, []);
+  const handleVerifyQr = async (tokenOverride?: string) => {
+    const val = (tokenOverride ?? qrInput).trim();
+    if (!val) return;
+    setGateBusy(true);
+    setError('');
+    try {
+      const res = await api.post<GatePassInspection>('/gate/verify', { qrToken: val });
+      setScannedPass(res.data);
+      setQrInput(val);
+    } catch (err: unknown) {
+      setScannedPass(null);
+      setError(getApiErrorMessage(err, 'Invalid QR pass signature'));
+    } finally {
+      setGateBusy(false);
+    }
+  };
 
-  useEffect(() => {
-    if (!stats?.lots?.length) return;
-
-    const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5001';
-    const socket = io(SOCKET_URL, { reconnection: true });
-
-    socket.on('connect', () => {
-      setIsLiveConnected(true);
-      stats.lots.forEach(lot => socket.emit('joinLot', lot.id));
-    });
-
-    socket.on('reconnect', () => {
-      setIsLiveConnected(true);
-      stats.lots.forEach(lot => socket.emit('joinLot', lot.id));
-      fetchStats(true);
-    });
-
-    socket.on('slotUpdate', ({ slotId: _slotId, isAvailable }) => {
-      setLastUpdated(new Date());
-      if (!isAvailable) {
-        setLastBookingAt(new Date());
-        setStatsFlash(true);
-        setTimeout(() => setStatsFlash(false), 2000);
-        setNewBookingsCount(c => c + 1);
-        fetchStats(true);
-        setRecentBookingFlash(true);
-        setTimeout(() => setRecentBookingFlash(false), 2500);
-      } else {
-        fetchStats(true);
-      }
-    });
-
-    socket.on('bookingCreated', ({ slotNumber, lotName, amount }: { slotNumber: string; lotName: string; amount: number }) => {
-      toast({
-        title: `New booking at ${lotName}`,
-        description: `Slot ${slotNumber} booked for ₹${amount}. Dashboard updated.`,
-        variant: 'success',
-      });
-    });
-
-    socket.on('disconnect', () => {
-      setIsLiveConnected(false);
-    });
-
-    return () => {
-      setIsLiveConnected(false);
-      stats.lots.forEach(lot => socket.emit('leaveLot', lot.id));
-      socket.disconnect();
-    };
-  }, [stats?.lots]);
+  const handleGateAction = async (action: 'check-in' | 'check-out') => {
+    if (!qrInput.trim()) return;
+    setGateBusy(true);
+    setError('');
+    try {
+      const res = await api.post(`/gate/${action}`, { qrToken: qrInput.trim() });
+      setScannedPass(res.data.pass);
+      setNotice(res.data.message);
+      handleRealtimeRefresh();
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, `Gate ${action} failed`));
+    } finally {
+      setGateBusy(false);
+    }
+  };
 
   const handleCreateLot = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreatingLot(true);
-    setLotError('');
-    setFeedback('');
+    setError('');
     try {
-      const amenitiesArr = newLot.amenities.split(',').map(s => s.trim()).filter(Boolean);
       await api.post('/lots', {
-        ...newLot,
-        amenities: amenitiesArr,
-        photos: ['https://images.unsplash.com/photo-1506521781263-d8422e82f27a?w=800'],
+        name: lotForm.name,
+        address: lotForm.address,
+        city: lotForm.city,
+        latitude: Number(lotForm.latitude),
+        longitude: Number(lotForm.longitude),
+        pricePerHour: Number(lotForm.pricePerHour),
+        capacity: Number(lotForm.capacity),
+        amenities: lotForm.amenities
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        photos: ['/images/hero-garage.jpg'],
       });
-      setShowModal(false);
-      setNewLot({ name: '', address: '', city: '', pricePerHour: 50, amenities: 'CCTV, 24/7 Security, Valet' });
-      await fetchStats(true);
-      setFeedback('Lot submitted for approval.');
-      toast({ title: 'Lot submitted', description: 'Your parking lot is pending approval.', variant: 'success' });
-    } catch (err: any) {
-      setLotError(err.response?.data?.message || 'Failed to create lot');
-      toast({ title: 'Create lot failed', description: err.response?.data?.message || 'Failed to create lot', variant: 'error' });
+      setShowCreateLot(false);
+      setLotForm({
+        name: '',
+        address: '',
+        city: 'Delhi',
+        latitude: '28.6315',
+        longitude: '77.2167',
+        pricePerHour: '60',
+        capacity: '20',
+        amenities: 'EV 22kW, Covered Roof, 24/7 CCTV',
+      });
+      setNotice('New garage submitted to Admin Verification Queue.');
+      handleRealtimeRefresh();
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to register lot'));
     } finally {
       setCreatingLot(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#0A0807] text-stone-50 flex flex-col">
-        <Navbar />
-        <div className="flex-1 max-w-7xl mx-auto w-full px-5 sm:px-6 lg:px-8 py-8 space-y-6">
-          <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 transition-all ${statsFlash ? 'ring-1 ring-orange-500/30 rounded-2xl' : ''}`}>
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-28 rounded-2xl border border-white/[0.06] bg-[#14110F] animate-pulse" />
-            ))}
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 h-80 rounded-2xl border border-white/[0.06] bg-[#14110F] animate-pulse" />
-            <div className="h-80 rounded-2xl border border-white/[0.06] bg-[#14110F] animate-pulse" />
-          </div>
-          <div className="h-56 rounded-2xl border border-white/[0.06] bg-[#14110F] animate-pulse" />
-        </div>
-      </div>
-    );
-  }
+  const formatDwell = (mins: number) => {
+    if (!mins) return '0H 00M';
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return `${h}H ${String(m).padStart(2, '0')}M`;
+  };
 
-  if (!stats) {
-    return (
-      <div className="min-h-screen bg-[#0A0807] text-stone-50 flex flex-col">
-        <Navbar />
-        <div className="flex-1 flex items-center justify-center px-5">
-          <div className="max-w-sm p-6 text-center space-y-4 bg-[#14110F] border border-white/[0.06] rounded-2xl">
-            <AlertTriangle className="w-10 h-10 text-rose-400 mx-auto" />
-            <h3 className="text-stone-50 font-bold text-lg">Failed to load dashboard</h3>
-            <p className="text-stone-500 text-sm">{error}</p>
-            <Button onClick={() => fetchStats()} className="w-full rounded-full bg-gradient-to-b from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white font-semibold">Try again</Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const maxRevenue = Math.max(...stats.chartData.map(d => d.revenue), 1);
-
-  const statCards = [
-    {
-      label: 'Total revenue',
-      value: `₹${stats.revenue.toFixed(0)}`,
-      icon: <DollarSign className="w-5 h-5" />,
-      color: 'text-stone-50',
-      iconColor: 'text-emerald-400',
-      iconBg: 'bg-emerald-500/[0.08] border-emerald-500/20',
-      sub: 'Confirmed bookings',
-    },
-    {
-      label: 'Occupancy',
-      value: `${stats.occupancyRate}%`,
-      icon: <Percent className="w-5 h-5" />,
-      color: 'text-stone-50',
-      iconColor: 'text-orange-400',
-      iconBg: 'bg-gradient-to-br from-amber-500/15 to-orange-500/10 border-orange-500/20',
-      sub: 'Current slot usage',
-    },
-    {
-      label: 'Bookings',
-      value: stats.totalBookings.toString(),
-      icon: <Calendar className="w-5 h-5" />,
-      color: 'text-stone-50',
-      iconColor: 'text-orange-400',
-      iconBg: 'bg-gradient-to-br from-amber-500/15 to-orange-500/10 border-orange-500/20',
-      sub: 'Click to view all',
-      onClick: () => setShowBookingsModal(true),
-    },
-    {
-      label: 'Properties',
-      value: stats.lots.length.toString(),
-      icon: <Building2 className="w-5 h-5" />,
-      color: 'text-stone-50',
-      iconColor: 'text-orange-400',
-      iconBg: 'bg-gradient-to-br from-amber-500/15 to-orange-500/10 border-orange-500/20',
-      sub: `${stats.lots.filter(l => l.status === 'approved').length} approved`,
-    },
-  ];
+  const sampleActiveBooking = stats?.recentBookings.items.find(
+    (b) => b.qrToken && (b.status === 'CHECKED_IN' || b.status === 'CONFIRMED')
+  );
 
   return (
-    <div className="min-h-screen bg-[#0A0807] text-stone-50 flex flex-col pb-16">
-      <Navbar />
-
-      <div className="pointer-events-none fixed inset-0 overflow-hidden -z-0">
-        <div className="absolute left-[-6rem] top-24 h-80 w-80 rounded-full bg-orange-600/[0.05] blur-3xl" />
-        <div className="absolute right-[-6rem] top-[28rem] h-96 w-96 rounded-full bg-amber-500/[0.04] blur-3xl" />
-      </div>
-
-      <main className="max-w-7xl mx-auto px-5 sm:px-6 lg:px-8 w-full space-y-6 mt-6 relative z-10">
-        <DashboardHeader
-          icon={
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-orange-500/10 border border-orange-500/20 flex items-center justify-center">
-              <BarChart3 className="w-5 h-5 text-orange-400" strokeWidth={1.8} />
+    <div className="min-h-[100dvh] bg-[#FAF9F6] text-[#0A0B0D] flex flex-col lg:flex-row relative">
+      <div className="grain-overlay" aria-hidden="true" />
+      <aside className="lg:w-[260px] shrink-0 bg-[#0A0B0D] text-[#FAF9F6] p-6 flex flex-col justify-between gap-8 border-b lg:border-b-0 lg:border-r border-white/[0.08]">
+        <div className="flex flex-col gap-8">
+          <Link to="/" className="flex items-center gap-3">
+            <span className="w-8 h-8 rounded-full bg-[#E5A910] flex items-center justify-center font-bold text-sm text-[#0A0B0D]">
+              P
+            </span>
+            <div>
+              <div className="font-bold text-sm tracking-[-0.02em] leading-none">ParkIt</div>
+              <div className="font-mono-tech text-[9px] uppercase tracking-[0.16em] text-[#828690] mt-1">
+                Owner Terminal
+              </div>
             </div>
-          }
-          title="Owner dashboard"
-          description="Monitor occupancy, revenue trends, and booking operations in one place."
-          statusText={isLiveConnected ? 'Live — real-time updates active' : 'Connecting to live updates…'}
-          statusDotClassName={isLiveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-stone-500'}
-          badges={[
-            { label: 'KPI overview', className: 'bg-orange-500/[0.08] text-orange-400 border-orange-500/20' },
-            { label: 'Live bookings', className: 'bg-emerald-500/[0.08] text-emerald-400 border-emerald-500/20' },
-            { label: 'Property controls', className: 'bg-white/[0.04] text-stone-300 border-white/[0.06]' },
-          ]}
-          meta={
-            <>
-              {lastUpdated && <div className="mt-2.5 text-[10px] text-stone-500">Updated just now</div>}
-              {lastBookingAt && (
-                <div className="mt-1 text-[10px] text-emerald-400">
-                  Last booking: {(() => { const secs = Math.floor((Date.now() - lastBookingAt.getTime()) / 1000); if (secs < 10) return 'just now'; if (secs < 60) return `${secs}s ago`; const mins = Math.floor(secs / 60); return `${mins}m ago`; })()}
-                </div>
-              )}
-            </>
-          }
-          actions={
-            <>
-              <Button
-                variant="outline"
-                onClick={() => { setNewBookingsCount(0); fetchStats(true); }}
-                disabled={refreshing}
-                aria-label="Refresh owner dashboard"
-                className="rounded-full border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.05] text-stone-200 font-semibold"
-              >
-                <RefreshCw className={`w-4 h-4 mr-1.5 ${refreshing ? 'animate-spin' : ''}`} />
-                Refresh
-              </Button>
-              <label className="flex items-center gap-1.5 text-xs text-stone-400 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      const id = window.setInterval(() => fetchStats(true), 30000);
-                      (window as any).__ownerAutoRefresh = id;
-                    } else {
-                      const id = (window as any).__ownerAutoRefresh;
-                      if (id) window.clearInterval(id);
-                    }
-                  }}
-                  className="accent-orange-500"
-                />
-                Auto 30s
-              </label>
-              <Button
-                id="add-lot-btn"
-                onClick={() => setShowModal(true)}
-                aria-label="Add parking lot"
-                className="rounded-full bg-gradient-to-b from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white font-semibold shadow-[0_0_20px_-5px_rgba(249,115,22,0.5)]"
-              >
-                <Plus className="w-4 h-4 mr-1" /> Add lot
-              </Button>
-            </>
-          }
-        />
+          </Link>
 
-        {error && <StatusBanner variant="error" message={error} />}
-        {feedback && !error && <StatusBanner variant="success" message={feedback} />}
+          <nav className="flex flex-row lg:flex-col gap-1.5 overflow-x-auto">
+            <div className="px-3.5 py-2.5 rounded-xl bg-white/[0.1] text-white text-xs font-semibold flex items-center justify-between shrink-0 ring-1 ring-white/10">
+              <span>Overview</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-[#E5A910]" />
+            </div>
+            <Link
+              to="/search"
+              className="px-3.5 py-2.5 rounded-xl text-[#9A9FA8] hover:text-white hover:bg-white/[0.05] text-xs font-medium shrink-0 spring-transition"
+            >
+              Public map view
+            </Link>
+            {user?.role === 'admin' && (
+              <Link
+                to="/admin"
+                className="px-3.5 py-2.5 rounded-xl text-[#9A9FA8] hover:text-white hover:bg-white/[0.05] text-xs font-medium shrink-0 spring-transition"
+              >
+                Admin governance
+              </Link>
+            )}
+          </nav>
 
-        <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 transition-all ${statsFlash ? 'ring-1 ring-orange-500/30 rounded-2xl' : ''}`}>
-          {statCards.map((card) => (
-            <KpiCard
-              key={card.label}
-              label={card.label}
-              value={card.value}
-              icon={card.icon}
-              iconClassName={`${card.iconBg} ${card.iconColor}`}
-              valueClassName={card.color}
-              subtext={card.sub}
-              onClick={card.onClick}
-            />
+          {stats && stats.lots.length > 0 && (
+            <div className="hidden lg:flex flex-col gap-2.5">
+              <div className="font-mono-tech text-[9px] uppercase tracking-[0.16em] text-[#6A6E78] px-1">
+                Your floor plans ({stats.lots.length})
+              </div>
+              <div className="flex flex-col gap-1.5 max-h-[260px] overflow-y-auto pr-1">
+                {stats.lots.slice(0, 6).map((lot) => (
+                  <Link
+                    key={lot.id}
+                    to={`/lot/${lot.id}`}
+                    className="px-3 py-2 rounded-xl bg-white/[0.04] ring-1 ring-white/[0.07] hover:ring-[#E5A910]/50 flex items-center justify-between gap-2 spring-transition"
+                  >
+                    <span className="text-xs font-medium truncate text-white/90">{lot.name}</span>
+                    <span className="font-mono-tech text-[10px] text-[#E5A910] shrink-0">
+                      {lot.code}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between p-3.5 rounded-2xl bg-white/[0.05] ring-1 ring-white/[0.08]">
+          <div>
+            <div className="font-semibold text-xs">{user?.name}</div>
+            <div className="font-mono-tech text-[10px] text-[#828690]">
+              {stats?.lots.length || 0} properties
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              await logout();
+              navigate('/');
+            }}
+            className="w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center text-[#A1A6B2] hover:text-white cursor-pointer"
+            title="Sign out"
+          >
+            <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </button>
+        </div>
+      </aside>
+
+      <main className="flex-1 p-5 md:p-10 flex flex-col gap-7 overflow-x-hidden max-w-[1360px]">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <span className="font-mono-tech text-[10px] uppercase tracking-[0.18em] text-[#828690]">
+              Live occupancy · HMAC gate check-ins · SQL revenue
+            </span>
+            <h1 className="text-[32px] md:text-[38px] font-semibold tracking-[-0.035em] mt-1">
+              Operations{' '}
+              <span className="font-editorial italic font-normal text-[#555861]">terminal.</span>
+            </h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white ring-1 ring-[#0A0B0D]/[0.08] font-mono-tech text-[10px] font-medium text-[#0A6E4E]">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-[#0D9468]' : 'bg-[#D97706]'}`}
+              />
+              {isConnected ? 'WebSocket live' : 'Reconnecting'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowCreateLot(true)}
+              className="px-5 py-2 rounded-full bg-[#0A0B0D] hover:bg-[#1A1C22] text-[#FAF9F6] text-xs font-semibold cursor-pointer spring-transition"
+            >
+              + Register lot
+            </button>
+          </div>
+        </div>
+
+        {notice && (
+          <div className="px-4 py-3 rounded-2xl bg-[#E6F7F0] ring-1 ring-[#0D9468]/25 font-mono-tech text-xs text-[#0A6E4E]">
+            {notice}
+          </div>
+        )}
+        {error && (
+          <div className="px-4 py-3 rounded-2xl bg-[#FEE2E2]/80 ring-1 ring-[#DC2626]/25 font-mono-tech text-xs text-[#B91C1C]">
+            {error}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {[
+            {
+              label: 'Settled revenue',
+              value: `₹${stats ? stats.revenue.toLocaleString('en-IN') : '0'}`,
+              sub: 'Confirmed + completed',
+              accent: 'text-[#0D9468]',
+            },
+            {
+              label: 'Live occupancy',
+              value: `${stats?.occupancyRate ?? 0}%`,
+              sub: `${stats?.occupiedSlots ?? 0} of ${stats?.totalSlots ?? 0} bays active`,
+              accent: 'text-[#6A6E78]',
+            },
+            {
+              label: 'Sessions & TTL holds',
+              value: `${stats?.activeSessions ?? 0} in · ${stats?.activeHolds ?? 0} held`,
+              sub: '5:00 atomic locks',
+              accent: 'text-[#D97706]',
+            },
+            {
+              label: 'Avg dwell time',
+              value: formatDwell(stats?.avgDwellMinutes ?? 0),
+              sub: 'From gate timestamps',
+              accent: 'text-[#6A6E78]',
+            },
+          ].map((kpi) => (
+            <div
+              key={kpi.label}
+              className="p-6 rounded-3xl bg-white ring-1 ring-[#0A0B0D]/[0.07] shadow-[0_14px_34px_-24px_rgba(10,11,13,0.16)] flex flex-col justify-between"
+            >
+              <div className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[#828690]">
+                {kpi.label}
+              </div>
+              <div className="text-[32px] font-semibold tracking-[-0.04em] leading-none mt-3">
+                {kpi.value}
+              </div>
+              <div className={`font-mono-tech text-[10px] mt-3 ${kpi.accent}`}>{kpi.sub}</div>
+            </div>
           ))}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-          <DataSectionCard
-            className="lg:col-span-2"
-            gradient="diagonal"
-            icon={
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500/20 to-orange-500/10 border border-orange-500/20 flex items-center justify-center">
-                <TrendingUp className="w-3.5 h-3.5 text-orange-400" />
-              </div>
-            }
-            title="7-day revenue"
-            description="Daily revenue from confirmed bookings"
-            actions={
-              <div className="text-right">
-                <div className="text-[10px] text-stone-500 uppercase tracking-wider font-semibold">7-day total</div>
-                <div className="text-2xl font-bold text-stone-50 tabular-nums">
-                  ₹{stats.chartData.reduce((s, d) => s + d.revenue, 0).toFixed(0)}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+          <div className="xl:col-span-7 bezel-light">
+            <div className="bezel-light-core p-6 h-full flex flex-col gap-5">
+              <div>
+                <div className="font-semibold text-[16px]">7-day settled revenue</div>
+                <div className="font-mono-tech text-[10px] uppercase tracking-[0.12em] text-[#828690] mt-0.5">
+                  SQL aggregation · Completing sessions preserves revenue
                 </div>
               </div>
-            }
-          >
-            <div className="h-72 w-full relative">
-              {mounted ? (
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                  <RechartsBarChart data={stats.chartData} barGap={4}>
-                    <defs>
-                      <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#FB923C" stopOpacity={0.95}/>
-                        <stop offset="100%" stopColor="#F97316" stopOpacity={0.4}/>
-                      </linearGradient>
-                      <linearGradient id="barGradientMax" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#FBBF24" stopOpacity={1}/>
-                        <stop offset="100%" stopColor="#FB923C" stopOpacity={0.5}/>
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" vertical={false} />
+              <div className="h-[225px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={stats?.chartData || []}>
                     <XAxis
                       dataKey="date"
-                      stroke="#78716C"
-                      fontSize={11}
+                      tickFormatter={(v) => String(v).slice(5)}
+                      tick={{ fontFamily: 'JetBrains Mono', fontSize: 10, fill: '#828690' }}
+                      axisLine={{ stroke: 'rgba(10,11,13,0.08)' }}
                       tickLine={false}
-                      axisLine={false}
-                      tickFormatter={val => {
-                        const d = new Date(val);
-                        return d.toLocaleDateString('en-IN', { weekday: 'short' });
-                      }}
                     />
                     <YAxis
-                      stroke="#78716C"
-                      fontSize={11}
-                      tickLine={false}
+                      tick={{ fontFamily: 'JetBrains Mono', fontSize: 10, fill: '#828690' }}
                       axisLine={false}
-                      tickFormatter={val => `₹${val}`}
-                      width={55}
+                      tickLine={false}
                     />
-                    <Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(249,115,22,0.04)' }} />
-                    <Bar dataKey="revenue" radius={[8, 8, 0, 0]} maxBarSize={48}>
-                      {stats.chartData.map((entry, index) => (
+                    <Tooltip
+                      formatter={(val) => [`₹${Number(val ?? 0).toFixed(0)}`, 'Revenue']}
+                      contentStyle={{
+                        backgroundColor: '#0A0B0D',
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        borderRadius: '14px',
+                        color: '#FAF9F6',
+                        fontFamily: 'JetBrains Mono',
+                        fontSize: '11px',
+                      }}
+                    />
+                    <Bar dataKey="revenue" radius={[8, 8, 2, 2]}>
+                      {(stats?.chartData || []).map((_, idx, arr) => (
                         <Cell
-                          key={`cell-${index}`}
-                          fill={entry.revenue === maxRevenue ? 'url(#barGradientMax)' : 'url(#barGradient)'}
+                          key={idx}
+                          fill={
+                            idx === arr.length - 1
+                              ? '#E5A910'
+                              : idx >= arr.length - 3
+                              ? '#0A0B0D'
+                              : '#E6E4DD'
+                          }
                         />
                       ))}
                     </Bar>
-                  </RechartsBarChart>
+                  </BarChart>
                 </ResponsiveContainer>
-              ) : (
-                <div className="absolute inset-0 grid grid-cols-7 gap-2 items-end px-4 pb-4">
-                  {Array.from({ length: 7 }).map((_, i) => (
-                    <div key={i} className="h-full flex items-end justify-center">
-                      <div className="w-full max-w-[28px] rounded-t-md bg-white/[0.04] animate-pulse" style={{ height: `${25 + (i % 4) * 18}%` }} />
+              </div>
+            </div>
+          </div>
+
+          <div className="xl:col-span-5 bezel-light">
+            <div className="rounded-[calc(2rem-6px)] bg-[#0A0B0D] text-[#FAF9F6] p-6 h-full flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-[15px]">Gate QR Verification</div>
+                  <div className="font-mono-tech text-[10px] text-[#828690] mt-0.5">
+                    HMAC-SHA256 barrier check-in / check-out
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {scannedPass && (
+                    <span className="px-2.5 py-1 rounded-full bg-[#0D9468] font-mono-tech text-[10px] font-semibold">
+                      HMAC valid
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setCameraOpen((v) => !v)}
+                    className={`px-3 py-1.5 rounded-full font-mono-tech text-[10px] font-semibold inline-flex items-center gap-1.5 cursor-pointer spring-transition ${
+                      cameraOpen
+                        ? 'bg-[#E5A910] text-[#0A0B0D]'
+                        : 'bg-white/[0.08] text-white ring-1 ring-white/12 hover:ring-[#E5A910]/60'
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    {cameraOpen ? 'Stop cam' : 'Camera scan'}
+                  </button>
+                </div>
+              </div>
+
+              {cameraOpen && (
+                <Suspense
+                  fallback={
+                    <div className="p-4 rounded-2xl bg-white/[0.05] ring-1 ring-white/10 font-mono-tech text-[11px] text-[#9A9FA8]">
+                      Loading camera scanner...
                     </div>
-                  ))}
+                  }
+                >
+                  <CameraQrScanner
+                    onClose={() => setCameraOpen(false)}
+                    onDecoded={(decoded) => {
+                      setCameraOpen(false);
+                      handleVerifyQr(decoded);
+                    }}
+                  />
+                </Suspense>
+              )}
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={qrInput}
+                  onChange={(e) => setQrInput(e.target.value)}
+                  placeholder="Paste signed PKT.... token"
+                  className="flex-1 px-3.5 py-2.5 rounded-2xl bg-white/[0.06] ring-1 ring-white/10 font-mono-tech text-xs text-white focus:ring-[#E5A910]/60 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={gateBusy || !qrInput.trim()}
+                  onClick={() => handleVerifyQr()}
+                  className="px-4 py-2.5 rounded-2xl bg-[#E5A910] text-[#0A0B0D] font-semibold text-xs cursor-pointer disabled:opacity-45"
+                >
+                  Verify
+                </button>
+              </div>
+
+              {scannedPass ? (
+                <div className="p-4 rounded-2xl bg-white/[0.05] ring-1 ring-white/10 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-mono-tech text-sm font-semibold">
+                        {scannedPass.licensePlate}
+                      </div>
+                      <div className="font-mono-tech text-[10px] text-[#8A8F98]">
+                        {scannedPass.passCode} · {scannedPass.driverName}
+                      </div>
+                    </div>
+                    <span className="px-3 py-1 rounded-full bg-[#E5A910] text-[#0A0B0D] font-mono-tech text-xs font-bold">
+                      {scannedPass.slotNumber}
+                    </span>
+                  </div>
+                  <div className="flex justify-between pt-2.5 border-t border-white/10 font-mono-tech text-[11px]">
+                    <span className="text-[#A1A6B2]">Status: {scannedPass.status}</span>
+                    <span className="text-[#2DD4A0] font-semibold">
+                      Paid ₹{scannedPass.totalAmount}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={gateBusy || scannedPass.status !== 'CONFIRMED'}
+                      onClick={() => handleGateAction('check-in')}
+                      className="py-2.5 rounded-full bg-[#0D9468] disabled:opacity-35 text-white font-semibold text-xs cursor-pointer"
+                    >
+                      Check in
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        gateBusy ||
+                        (scannedPass.status !== 'CHECKED_IN' && scannedPass.status !== 'CONFIRMED')
+                      }
+                      onClick={() => handleGateAction('check-out')}
+                      className="py-2.5 rounded-full bg-[#E5A910] disabled:opacity-35 text-[#0A0B0D] font-semibold text-xs cursor-pointer"
+                    >
+                      Check out &amp; free
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-white/[0.04] ring-1 ring-dashed ring-white/15 flex flex-col gap-2.5">
+                  <div className="font-mono-tech text-[11px] text-[#9A9FA8]">
+                    Scan with webcam or paste a signed QR token to verify HMAC signature and window.
+                  </div>
+                  {sampleActiveBooking?.qrToken && (
+                    <button
+                      type="button"
+                      onClick={() => handleVerifyQr(sampleActiveBooking.qrToken!)}
+                      className="px-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-[#E5A910] hover:text-[#0A0B0D] font-mono-tech text-[10px] font-semibold text-[#E5A910] w-fit cursor-pointer spring-transition"
+                    >
+                      Load live pass ({sampleActiveBooking.slot?.slotNumber}) →
+                    </button>
+                  )}
                 </div>
               )}
             </div>
-          </DataSectionCard>
-
-          <DataSectionCard
-            className={`transition-all ${recentBookingFlash ? 'ring-1 ring-orange-500/40' : ''}`}
-            icon={
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500/20 to-orange-500/10 border border-orange-500/20 flex items-center justify-center">
-                <Package className="w-3.5 h-3.5 text-orange-400" />
-              </div>
-            }
-            title="My properties"
-            bodyClassName="space-y-2.5 max-h-[400px] overflow-y-auto pr-1"
-          >
-            {stats.lots.length === 0 ? (
-              <EmptyStateCard
-                className="border-white/[0.06] bg-white/[0.01]"
-                icon={
-                  <div className="w-12 h-12 bg-white/[0.04] border border-white/[0.06] rounded-2xl flex items-center justify-center mx-auto text-stone-500">
-                    <Building2 className="w-5 h-5" />
-                  </div>
-                }
-                title="No properties yet"
-                description="Register your first parking lot to start hosting drivers."
-                action={
-                  <Button onClick={() => setShowModal(true)} aria-label="Register parking lot" className="rounded-full bg-gradient-to-b from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white text-xs font-semibold py-2 px-4 h-9 inline-flex items-center gap-1.5 cursor-pointer shadow-[0_0_16px_-4px_rgba(249,115,22,0.5)]">
-                    <Plus className="w-3.5 h-3.5" /> Register lot
-                  </Button>
-                }
-              />
-            ) : (
-              stats.lots.map(lot => (
-                <div
-                  key={lot.id}
-                  onClick={() => navigate(`/lot/${lot.id}`)}
-                  className="group p-3.5 bg-white/[0.02] border border-white/[0.06] rounded-xl hover:border-orange-500/30 transition-all cursor-pointer hover:-translate-y-0.5"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-semibold text-stone-50 text-sm truncate group-hover:text-orange-300 transition-colors">{lot.name}</h3>
-                      <p className="text-xs text-stone-500 truncate mt-0.5">{lot.city}</p>
-                      <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-                        <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider border ${
-                          lot.status === 'approved'
-                            ? 'text-emerald-400 border-emerald-500/20 bg-emerald-500/[0.08]'
-                            : lot.status === 'pending'
-                            ? 'text-amber-400 border-amber-500/20 bg-amber-500/[0.08]'
-                            : 'text-rose-400 border-rose-500/20 bg-rose-500/[0.08]'
-                        }`}>
-                          {lot.status}
-                        </span>
-                        <span className="text-xs text-stone-400 font-medium">₹{lot.pricePerHour}/hr</span>
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0 flex flex-col items-end gap-1">
-                      <div className="text-[10px] font-medium px-2 py-0.5 bg-white/[0.04] border border-white/[0.06] rounded-md text-stone-300">{(lot as any).slots?.length ?? 20} slots</div>
-                      <ArrowUpRight className="w-3.5 h-3.5 text-stone-500 group-hover:text-orange-400 transition-colors" />
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
-          </DataSectionCard>
+          </div>
         </div>
 
-        <DataSectionCard
-          title={
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500/20 to-emerald-500/[0.05] border border-emerald-500/20 flex items-center justify-center">
-                <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-              </div>
-              <span>Recent bookings</span>
-              <span className={`text-[9px] px-2 py-0.5 rounded-full border font-semibold uppercase tracking-wider ${
-                recentBookingFlash
-                  ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white border-transparent animate-pulse'
-                  : 'bg-emerald-500/[0.08] text-emerald-400 border-emerald-500/20'
-              }`}>
-                Live
+        <section className="bezel-light">
+          <div className="bezel-light-core overflow-hidden">
+            <div className="px-6 py-4 bg-[#0A0B0D] text-white flex flex-wrap items-center justify-between gap-3">
+              <span className="font-mono-tech text-[11px] font-medium tracking-[0.06em]">
+                Live bookings ledger ({stats?.recentBookings.pagination.total ?? 0} total)
               </span>
-              {newBookingsCount > 0 && (
-                <span className="text-[9px] px-2 py-0.5 rounded-full bg-orange-500 text-white font-bold animate-pulse">
-                  +{newBookingsCount} new
-                </span>
-              )}
-            </div>
-          }
-          actions={
-            <div className="flex items-center gap-3">
-              {stats.recentBookings.length > 0 && (
-                <>
-                  <button
-                    onClick={() => {
-                      const headers = ['Date', 'Lot', 'Slot', 'Amount', 'Status'];
-                      const rows = stats.recentBookings.map((b: any) => [
-                        new Date(b.createdAt).toLocaleDateString('en-IN'),
-                        b.lot?.name || '',
-                        b.slot?.slotNumber || '',
-                        b.totalAmount,
-                        b.status,
-                      ]);
-                      const csv = [headers, ...rows].map(r => r.join(',')).join('\n');
-                      const blob = new Blob([csv], { type: 'text/csv' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `parkit-revenue-${Date.now()}.csv`;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                    }}
-                    className="text-xs text-stone-400 hover:text-stone-100 transition-colors font-medium"
-                  >
-                    Export CSV
-                  </button>
-                  <button
-                    onClick={() => setShowBookingsModal(true)}
-                    className="text-xs text-orange-400 hover:text-orange-300 font-semibold transition-colors"
-                  >
-                    View all
-                  </button>
-                </>
-              )}
-            </div>
-          }
-        >
-          {stats.recentBookings.length === 0 ? (
-            <div className="text-center py-14 px-4 border border-dashed border-white/[0.08] rounded-2xl bg-white/[0.01] space-y-3">
-              <div className="w-12 h-12 bg-white/[0.04] border border-white/[0.06] rounded-2xl flex items-center justify-center mx-auto text-stone-500">
-                <Calendar className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <p className="text-stone-100 text-sm font-semibold">No bookings yet</p>
-                <p className="text-stone-500 text-xs max-w-xs mx-auto">
-                  When drivers book slots at your properties, reservations will appear here.
-                </p>
+              <div className="flex items-center gap-2">
+                <select
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-white/[0.08] ring-1 ring-white/12 font-mono-tech text-[10px] text-white focus:outline-none"
+                >
+                  <option value="all">All states</option>
+                  <option value="CHECKED_IN">Checked in</option>
+                  <option value="CONFIRMED">Confirmed</option>
+                  <option value="HELD">Held lock</option>
+                  <option value="COMPLETED">Completed</option>
+                  <option value="CANCELLED">Cancelled</option>
+                  <option value="EXPIRED">Expired</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="w-7 h-7 rounded-full bg-white/[0.08] font-mono-tech text-[10px] disabled:opacity-35 cursor-pointer"
+                >
+                  ←
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= (stats?.recentBookings.pagination.totalPages || 1)}
+                  onClick={() => setPage((p) => p + 1)}
+                  className="w-7 h-7 rounded-full bg-white/[0.08] font-mono-tech text-[10px] disabled:opacity-35 cursor-pointer"
+                >
+                  →
+                </button>
               </div>
             </div>
+
+          {isLoading ? (
+            <div className="p-6 font-mono-tech text-xs">LOADING LEDGER...</div>
           ) : (
-            <div className="space-y-2">
-              {stats.recentBookings.slice(0, 6).map((booking: any, index: number) => (
-                <div key={booking.id} className={`flex items-center justify-between p-3.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.04] transition-colors border border-white/[0.06] ${recentBookingFlash && index === 0 ? 'ring-1 ring-orange-500/60 bg-gradient-to-r from-amber-500/[0.06] to-transparent' : ''}`}>
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-amber-500/15 to-orange-500/10 border border-orange-500/20 flex items-center justify-center text-xs font-mono font-bold text-orange-400">
-                      {booking.slot?.slotNumber}
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-stone-50">{booking.lot?.name}</div>
-                      <div className="text-xs text-stone-500 mt-0.5">
-                        {new Date(booking.createdAt).toLocaleDateString('en-IN')}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-right flex items-center gap-3">
-                    <div>
-                      <div className="text-sm font-bold text-stone-50 tabular-nums">₹{booking.totalAmount}</div>
-                      <span className={`text-[10px] uppercase font-bold tracking-wider ${
-                        booking.status === 'confirmed' ? 'text-emerald-400' :
-                        booking.status === 'cancelled' ? 'text-rose-400' : 'text-amber-400'
-                      }`}>
-                        {booking.status}
-                      </span>
-                    </div>
-                    {booking.status === 'confirmed' && (
-                      <div className="flex gap-1">
-                        <button
-                          onClick={() => handleCancelBooking(booking.id)}
-                          className="text-[10px] h-7 px-2 rounded-md border border-rose-500/20 bg-rose-500/[0.08] text-rose-400 hover:bg-rose-500/15 font-semibold"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          onClick={() => handleCompleteBooking(booking.id)}
-                          className="text-[10px] h-7 px-2 rounded-md border border-emerald-500/20 bg-emerald-500/[0.08] text-emerald-400 hover:bg-emerald-500/15 font-semibold"
-                        >
-                          Complete
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[760px]">
+                <thead>
+                  <tr className="bg-[#F4F3EF] border-b border-[#0B0C0E] font-mono-tech text-[10px] font-bold text-[#4A4D55]">
+                    <th className="py-2.5 px-5">LOT &amp; VEHICLE</th>
+                    <th className="py-2.5 px-4">BAY</th>
+                    <th className="py-2.5 px-4">WINDOW</th>
+                    <th className="py-2.5 px-4">STATE</th>
+                    <th className="py-2.5 px-4 text-right">REVENUE</th>
+                    <th className="py-2.5 px-5 text-right">ACTION</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E9E8E2] text-sm">
+                  {(stats?.recentBookings.items || []).map((b) => (
+                    <tr key={b.id} className="hover:bg-[#FAF9F6]">
+                      <td className="py-3 px-5">
+                        <div className="font-bold text-xs">
+                          {b.lot?.code} · {b.lot?.name}
+                        </div>
+                        <div className="font-mono-tech text-[10px] text-[#4A4D55]">
+                          {b.licensePlate} · {b.user?.name || 'Driver'}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono-tech text-xs font-bold">
+                        {b.slot?.slotNumber}
+                      </td>
+                      <td className="py-3 px-4 font-mono-tech text-xs text-[#4A4D55]">
+                        {formatShortTime(b.startTime)} → {formatShortTime(b.endTime)}
+                      </td>
+                      <td className="py-3 px-4">
+                        <StatusPill status={b.status} />
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-tech text-xs font-bold">
+                        ₹{b.totalAmount}
+                      </td>
+                      <td className="py-3 px-5 text-right font-mono-tech text-[11px]">
+                        <div className="inline-flex gap-3">
+                          {(b.status === 'CONFIRMED' || b.status === 'CHECKED_IN') && (
+                            <button
+                              type="button"
+                              onClick={() => handleCompleteBooking(b.id)}
+                              className="font-bold text-[#00995E] hover:underline cursor-pointer"
+                            >
+                              COMPLETE
+                            </button>
+                          )}
+                          {(b.status === 'CONFIRMED' || b.status === 'HELD') && (
+                            <button
+                              type="button"
+                              onClick={() => handleCancelBooking(b.id)}
+                              className="font-bold text-[#E11D48] hover:underline cursor-pointer"
+                            >
+                              CANCEL
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
-        </DataSectionCard>
-      </main>
-      <AppFooter />
-
-      <Dialog open={showModal} onOpenChange={setShowModal}>
-        <DialogContent className="max-w-lg p-0 border-white/[0.08] bg-[#14110F] text-stone-50 rounded-2xl overflow-hidden">
-          <div className="relative px-6 pt-6 pb-4 border-b border-white/[0.06]">
-            <div className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-32 w-60 rounded-full bg-orange-500/[0.15] blur-3xl" />
-            <div className="relative">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-2.5 py-0.5 text-[10px] uppercase tracking-wider font-medium text-orange-400 mb-3">
-                <Sparkles className="h-3 w-3" />
-                New property
-              </div>
-              <DialogTitle className="text-xl font-bold text-stone-50 tracking-tight">Add parking lot</DialogTitle>
-              <DialogDescription className="text-xs text-stone-500 mt-1">Creates 20 slots automatically. Requires admin approval.</DialogDescription>
-            </div>
           </div>
+        </section>
+      </main>
 
-          {lotError && <div className="mx-6 mt-4"><StatusBanner variant="error" message={lotError} /></div>}
-
-          <form onSubmit={handleCreateLot} className="px-6 py-5 space-y-4">
-            <div>
-              <label className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider mb-1.5 block">Lot name</label>
-              <Input
-                type="text"
-                placeholder="e.g. Downtown Central Parking"
-                value={newLot.name}
-                onChange={e => setNewLot({ ...newLot, name: e.target.value })}
-                className="bg-[#0F0D0B] border-white/[0.06] text-stone-50 placeholder:text-stone-600 rounded-lg h-10 focus:border-orange-500/50"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider mb-1.5 block">Street address</label>
-              <Input
-                type="text"
-                placeholder="e.g. 42 MG Road, Sector 12"
-                value={newLot.address}
-                onChange={e => setNewLot({ ...newLot, address: e.target.value })}
-                className="bg-[#0F0D0B] border-white/[0.06] text-stone-50 placeholder:text-stone-600 rounded-lg h-10 focus:border-orange-500/50"
-                required
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
+      {/* Register Lot Modal */}
+      {showCreateLot && (
+        <div className="fixed inset-0 z-50 bg-[#0B0C0E]/75 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCreateLot}
+            className="w-full max-w-lg rounded-[4px] bg-white border-2 border-[#0B0C0E] overflow-hidden"
+          >
+            <div className="p-5 bg-[#0B0C0E] text-white flex items-center justify-between">
               <div>
-                <label className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider mb-1.5 block">City</label>
-                <Input
-                  type="text"
-                  placeholder="e.g. Mumbai"
-                  value={newLot.city}
-                  onChange={e => setNewLot({ ...newLot, city: e.target.value })}
-                  className="bg-[#0F0D0B] border-white/[0.06] text-stone-50 placeholder:text-stone-600 rounded-lg h-10 focus:border-orange-500/50"
-                  required
-                />
+                <div className="font-mono-tech text-[10px] text-[#F5C400] font-bold">
+                  PROPERTY ONBOARDING
+                </div>
+                <div className="font-extrabold text-lg">Register new parking garage</div>
               </div>
-              <div>
-                <label className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider mb-1.5 block">Rate (₹/hr)</label>
-                <Input
-                  type="number"
-                  value={newLot.pricePerHour}
-                  onChange={e => setNewLot({ ...newLot, pricePerHour: Number(e.target.value) })}
-                  className="bg-[#0F0D0B] border-white/[0.06] text-stone-50 placeholder:text-stone-600 rounded-lg h-10 focus:border-orange-500/50"
-                  min="10"
-                  required
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider mb-1.5 block">Amenities (comma-separated)</label>
-              <Input
-                type="text"
-                placeholder="CCTV, Security, EV Charging"
-                value={newLot.amenities}
-                onChange={e => setNewLot({ ...newLot, amenities: e.target.value })}
-                className="bg-[#0F0D0B] border-white/[0.06] text-stone-50 placeholder:text-stone-600 rounded-lg h-10 focus:border-orange-500/50"
-              />
-            </div>
-
-            <div className="flex gap-2 pt-3 border-t border-white/[0.06]">
-              <Button
+              <button
                 type="button"
-                onClick={() => setShowModal(false)}
-                className="flex-1 rounded-full border border-white/[0.08] bg-white/[0.02] text-stone-300 hover:bg-white/[0.05] font-semibold cursor-pointer"
+                onClick={() => setShowCreateLot(false)}
+                className="font-mono-tech text-xs text-[#A1A6B2] hover:text-white cursor-pointer"
               >
-                Cancel
-              </Button>
-              <Button
+                ESC
+              </button>
+            </div>
+            <div className="p-5 flex flex-col gap-3.5">
+              <input
+                required
+                placeholder="Garage Name (e.g. CyberHub Tower C)"
+                value={lotForm.name}
+                onChange={(e) => setLotForm({ ...lotForm, name: e.target.value })}
+                className="px-3 py-2.5 rounded-[2px] border-[1.5px] border-[#0B0C0E] text-sm"
+              />
+              <input
+                required
+                placeholder="Street Address"
+                value={lotForm.address}
+                onChange={(e) => setLotForm({ ...lotForm, address: e.target.value })}
+                className="px-3 py-2.5 rounded-[2px] border border-[#D6D4CC] text-sm"
+              />
+              <div className="grid grid-cols-3 gap-2.5">
+                <input
+                  required
+                  placeholder="City"
+                  value={lotForm.city}
+                  onChange={(e) => setLotForm({ ...lotForm, city: e.target.value })}
+                  className="px-3 py-2 rounded-[2px] border border-[#D6D4CC] text-sm"
+                />
+                <input
+                  required
+                  type="number"
+                  step="any"
+                  placeholder="Latitude"
+                  value={lotForm.latitude}
+                  onChange={(e) => setLotForm({ ...lotForm, latitude: e.target.value })}
+                  className="px-3 py-2 rounded-[2px] border border-[#D6D4CC] font-mono-tech text-xs"
+                />
+                <input
+                  required
+                  type="number"
+                  step="any"
+                  placeholder="Longitude"
+                  value={lotForm.longitude}
+                  onChange={(e) => setLotForm({ ...lotForm, longitude: e.target.value })}
+                  className="px-3 py-2 rounded-[2px] border border-[#D6D4CC] font-mono-tech text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  required
+                  type="number"
+                  min={10}
+                  placeholder="Rate ₹/hr"
+                  value={lotForm.pricePerHour}
+                  onChange={(e) => setLotForm({ ...lotForm, pricePerHour: e.target.value })}
+                  className="px-3 py-2 rounded-[2px] border border-[#D6D4CC] font-mono-tech text-xs"
+                />
+                <input
+                  required
+                  type="number"
+                  min={4}
+                  max={200}
+                  placeholder="Total bays"
+                  value={lotForm.capacity}
+                  onChange={(e) => setLotForm({ ...lotForm, capacity: e.target.value })}
+                  className="px-3 py-2 rounded-[2px] border border-[#D6D4CC] font-mono-tech text-xs"
+                />
+              </div>
+              <input
+                placeholder="Amenities (comma-separated)"
+                value={lotForm.amenities}
+                onChange={(e) => setLotForm({ ...lotForm, amenities: e.target.value })}
+                className="px-3 py-2 rounded-[2px] border border-[#D6D4CC] text-xs"
+              />
+              <button
                 type="submit"
                 disabled={creatingLot}
-                className="flex-1 rounded-full bg-gradient-to-b from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white font-semibold cursor-pointer shadow-[0_0_20px_-5px_rgba(249,115,22,0.5)]"
+                className="mt-2 py-3 rounded-[2px] bg-[#F5C400] border-[1.5px] border-[#0B0C0E] font-extrabold text-xs tracking-wider cursor-pointer"
               >
-                {creatingLot ? (
-                  <><Loader2 className="w-4 h-4 animate-spin mr-1.5" /> Creating…</>
-                ) : (
-                  <><CheckCircle2 className="w-4 h-4 mr-1.5" /> Create lot</>
-                )}
-              </Button>
+                {creatingLot ? 'SUBMITTING...' : 'SUBMIT FOR ADMIN VERIFICATION →'}
+              </button>
             </div>
           </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={showBookingsModal} onOpenChange={setShowBookingsModal}>
-        <DialogContent className="max-w-4xl p-0 border-white/[0.08] bg-[#14110F] text-stone-50 rounded-2xl max-h-[90vh] flex flex-col overflow-hidden">
-          <div className="relative px-6 pt-6 pb-4 border-b border-white/[0.06] shrink-0">
-            <div className="relative">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-2.5 py-0.5 text-[10px] uppercase tracking-wider font-medium text-orange-400 mb-3">
-                <Sparkles className="h-3 w-3" />
-                All reservations
-              </div>
-              <DialogTitle className="text-xl font-bold text-stone-50 tracking-tight">All bookings</DialogTitle>
-              <DialogDescription className="text-xs text-stone-500 mt-1">All bookings across your registered properties.</DialogDescription>
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2 px-6 py-4 shrink-0 border-b border-white/[0.06]">
-            <Input
-              type="text"
-              placeholder="Search by lot or slot…"
-              className="bg-[#0F0D0B] border-white/[0.06] text-stone-50 placeholder:text-stone-600 rounded-lg h-10 focus:border-orange-500/50 flex-1"
-              value={bookingSearch}
-              onChange={e => setBookingSearch(e.target.value)}
-            />
-            <div className="w-full sm:w-44 bg-[#0F0D0B] rounded-lg border border-white/[0.06]">
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-full h-10 text-stone-200 border-none px-3.5 bg-transparent rounded-lg focus:ring-0 text-sm">
-                  <SelectValue placeholder="All statuses" />
-                </SelectTrigger>
-                <SelectContent className="bg-[#14110F] border-white/[0.08] text-stone-50 rounded-lg">
-                  <SelectItem value="all">All statuses</SelectItem>
-                  <SelectItem value="confirmed">Confirmed</SelectItem>
-                  <SelectItem value="cancelled">Cancelled</SelectItem>
-                  <SelectItem value="pending">Pending</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="w-full sm:w-44 bg-[#0F0D0B] rounded-lg border border-white/[0.06]">
-              <Select value={lotFilter} onValueChange={setLotFilter}>
-                <SelectTrigger className="w-full h-10 text-stone-200 border-none px-3.5 bg-transparent rounded-lg focus:ring-0 text-sm">
-                  <SelectValue placeholder="All lots" />
-                </SelectTrigger>
-                <SelectContent className="bg-[#14110F] border-white/[0.08] text-stone-50 rounded-lg max-h-60">
-                  <SelectItem value="all">All lots</SelectItem>
-                  {(() => {
-                    const lotNames = [...new Set((stats?.recentBookings || []).map((b: any) => b.lot?.name).filter(Boolean))] as string[];
-                    return lotNames.map(name => (
-                      <SelectItem key={name} value={name}>{name}</SelectItem>
-                    ));
-                  })()}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="overflow-y-auto flex-1 mx-6 mb-4 border border-white/[0.06] rounded-xl bg-[#0A0807]/60">
-            {(() => {
-              const filteredBookings = (stats?.recentBookings || []).filter((booking: any) => {
-                const matchesSearch =
-                   (booking.lot?.name || '').toLowerCase().includes(bookingSearch.toLowerCase()) ||
-                   (booking.slot?.slotNumber || '').toLowerCase().includes(bookingSearch.toLowerCase());
-
-                const matchesStatus =
-                  statusFilter === 'all' || booking.status === statusFilter;
-
-                const matchesLot =
-                  lotFilter === 'all' || (booking.lot?.name || '') === lotFilter;
-
-                return matchesSearch && matchesStatus && matchesLot;
-              });
-
-              if (filteredBookings.length === 0) {
-                return <div className="text-center py-12 text-stone-500 font-medium">No bookings match your filters.</div>;
-              }
-
-              return (
-                <Table>
-                  <TableHeader className="bg-[#0F0D0B] sticky top-0 z-10">
-                    <TableRow className="border-b border-white/[0.06] hover:bg-transparent">
-                      <TableHead className="px-4 py-3 font-semibold text-stone-500 uppercase tracking-wider text-[10px]">Slot</TableHead>
-                      <TableHead className="px-4 py-3 font-semibold text-stone-500 uppercase tracking-wider text-[10px]">Lot</TableHead>
-                      <TableHead className="px-4 py-3 font-semibold text-stone-500 uppercase tracking-wider text-[10px]">Date</TableHead>
-                      <TableHead className="px-4 py-3 font-semibold text-stone-500 uppercase tracking-wider text-[10px]">Timing</TableHead>
-                      <TableHead className="px-4 py-3 font-semibold text-stone-500 uppercase tracking-wider text-[10px] text-right">Amount</TableHead>
-                      <TableHead className="px-4 py-3 font-semibold text-stone-500 uppercase tracking-wider text-[10px] text-center">Status</TableHead>
-                      <TableHead className="px-4 py-3 font-semibold text-stone-500 uppercase tracking-wider text-[10px] text-center">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody className="divide-y divide-white/[0.04]">
-                    {filteredBookings.map((booking: any) => (
-                      <TableRow key={booking.id} className="hover:bg-white/[0.02] border-none transition-colors">
-                        <TableCell className="px-4 py-3 whitespace-nowrap">
-                          <span className="px-2 py-0.5 rounded-md bg-gradient-to-br from-amber-500/20 to-orange-500/10 border border-orange-500/20 text-orange-400 font-mono font-bold text-xs">
-                            {booking.slot?.slotNumber}
-                          </span>
-                        </TableCell>
-                        <TableCell className="px-4 py-3 font-medium text-stone-100 max-w-[150px] sm:max-w-none truncate">{booking.lot?.name}</TableCell>
-                        <TableCell className="px-4 py-3 text-stone-400 whitespace-nowrap">
-                          {new Date(booking.createdAt).toLocaleDateString('en-IN', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric'
-                          })}
-                        </TableCell>
-                        <TableCell className="px-4 py-3 text-stone-400 whitespace-nowrap text-xs">
-                          {new Date(booking.startTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} - {new Date(booking.endTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                        </TableCell>
-                        <TableCell className="px-4 py-3 text-right font-bold text-stone-50 whitespace-nowrap tabular-nums">₹{booking.totalAmount}</TableCell>
-                        <TableCell className="px-4 py-3 text-center whitespace-nowrap">
-                          <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold capitalize border ${
-                            booking.status === 'confirmed' ? 'text-emerald-400 border-emerald-500/20 bg-emerald-500/[0.08]' :
-                            booking.status === 'cancelled' ? 'text-rose-400 border-rose-500/20 bg-rose-500/[0.08]' : 'text-amber-400 border-amber-500/20 bg-amber-500/[0.08]'
-                          }`}>
-                            {booking.status}
-                          </span>
-                        </TableCell>
-                        <TableCell className="px-4 py-3 text-center">
-                          {booking.status === 'confirmed' && (
-                            <div className="flex items-center justify-center gap-1">
-                              <button
-                                onClick={() => handleCancelBooking(booking.id)}
-                                className="text-[10px] h-6 px-2 rounded-md border border-rose-500/20 bg-rose-500/[0.08] text-rose-400 hover:bg-rose-500/15 font-semibold"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                onClick={() => {
-                                  toast({ title: 'Marked as completed', description: 'Booking completed for this slot.', variant: 'success' });
-                                  fetchStats(true);
-                                }}
-                                className="text-[10px] h-6 px-2 rounded-md border border-emerald-500/20 bg-emerald-500/[0.08] text-emerald-400 hover:bg-emerald-500/15 font-semibold"
-                              >
-                                Complete
-                              </button>
-                            </div>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              );
-            })()}
-          </div>
-
-          <div className="px-6 py-4 border-t border-white/[0.06] shrink-0 flex justify-end">
-            <Button
-              onClick={() => setShowBookingsModal(false)}
-              className="rounded-full border border-white/[0.08] bg-white/[0.02] text-stone-200 hover:bg-white/[0.05] font-semibold cursor-pointer"
-            >
-              Close
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      )}
     </div>
   );
 };

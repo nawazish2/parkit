@@ -1,0 +1,71 @@
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: parkit_root_password
+      MYSQL_DATABASE: parkit
+      MYSQL_USER: parkit
+      MYSQL_PASSWORD: parkit_dev_password
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "parkit", "-pparkit_dev_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "5001:5001"
+    environment:
+      NODE_ENV: development
+      PORT: 5001
+      DATABASE_URL: mysql://parkit:parkit_dev_password@mysql:3306/parkit
+      REDIS_URL: redis://redis:6379
+      CLIENT_URL: http://localhost:8080,http://localhost:5173
+      JWT_SECRET: local_docker_jwt_access_secret_at_least_32_chars
+      JWT_REFRESH_SECRET: local_docker_jwt_refresh_secret_at_least_32_chars
+      QR_SIGNING_SECRET: local_docker_qr_hmac_secret_at_least_32_chars
+      ALLOW_MOCK_PAYMENTS: "true"
+      AUTO_SEED_DEMO: "true"
+      HOLD_TTL_MINUTES: "5"
+
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api
+        VITE_SOCKET_URL: ""
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+
+volumes:
+  mysql_data:

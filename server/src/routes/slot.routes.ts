@@ -1,11 +1,19 @@
 import { Router } from 'express';
-import { getSlotsByLotId, updateSlotAvailability } from '../controllers/slot.controller';
-import { verifyToken } from '../middleware/verifyToken';
+import { getSlotsByLotId, updateSlotStatus } from '../controllers/slot.controller';
+import { optionalAuth, verifyToken } from '../middleware/verifyToken';
 import { requireRole } from '../middleware/requireRole';
+import { validate } from '../middleware/validate';
+import { updateSlotStatusSchema } from '../validators/schemas';
 
 const router = Router();
 
-router.get('/lot/:lotId', getSlotsByLotId);
-router.patch('/:id/availability', verifyToken, requireRole(['owner', 'admin']), updateSlotAvailability);
+router.get('/lot/:lotId', optionalAuth, getSlotsByLotId);
+router.patch(
+  '/:id/status',
+  verifyToken,
+  requireRole(['owner', 'admin']),
+  validate(updateSlotStatusSchema),
+  updateSlotStatus
+);
 
 export default router;

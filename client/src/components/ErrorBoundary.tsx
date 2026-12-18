@@ -28,18 +28,23 @@ export class ErrorBoundary extends React.Component<Props, State> {
     if (this.state.hasError) {
       return (
         this.props.fallback || (
-          <div className="min-h-screen flex items-center justify-center bg-[#0A0A0F] text-white p-6">
-            <div className="max-w-md text-center space-y-4">
-              <div className="text-rose-400 text-6xl">⚠️</div>
-              <h1 className="text-2xl font-bold">Something went wrong</h1>
-              <p className="text-slate-400 text-sm">
-                An unexpected error occurred. Please refresh the page or try again later.
+          <div className="min-h-screen flex items-center justify-center bg-[#F4F3EF] text-[#0B0C0E] p-6">
+            <div className="max-w-md w-full bg-white border border-[#0B0C0E]/15 p-8">
+              <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#DC2626] mb-3">
+                <span className="h-2 w-2 bg-[#DC2626]" />
+                SYSTEM FAULT
+              </div>
+              <h1 className="font-display text-3xl font-bold uppercase tracking-tight mb-2">
+                Something went wrong
+              </h1>
+              <p className="text-sm text-[#575A63] mb-6">
+                An unexpected interface error interrupted this view. Reload to recover the session.
               </p>
               <button
                 onClick={() => window.location.reload()}
-                className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded-lg text-sm font-semibold"
+                className="w-full h-11 bg-[#0B0C0E] text-white hover:bg-[#1A1C20] text-xs font-mono uppercase tracking-[0.14em] font-semibold"
               >
-                Reload App
+                Reload Terminal
               </button>
             </div>
           </div>

@@ -113,3 +113,10 @@ dist
 # Frontend Build Output
 client/dist
 server/dist
+
+# Local SQLite dev databases
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.db

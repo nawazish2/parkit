@@ -1,96 +1,143 @@
-import { Response } from 'express';
+import { NextFunction, Response } from 'express';
+import { Op } from 'sequelize';
+import { sequelize } from '../config/db';
 import { User } from '../models/User';
 import { ParkingLot } from '../models/ParkingLot';
 import { Booking } from '../models/Booking';
+import { Slot } from '../models/Slot';
 import { AuthRequest } from '../middleware/verifyToken';
-import { sequelize } from '../config/db';
+import { NotFoundError } from '../errors/AppError';
 
-export const getAdminStats = async (req: AuthRequest, res: Response): Promise<void> => {
+const REVENUE_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
+
+export const getAdminStats = async (_req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const totalUsers = await User.count();
-    const totalLots = await ParkingLot.count();
+    const [totalUsers, driverCount, ownerCount, totalLots, approvedLots, pendingCount] =
+      await Promise.all([
+        User.count(),
+        User.count({ where: { role: 'driver' } }),
+        User.count({ where: { role: 'owner' } }),
+        ParkingLot.count(),
+        ParkingLot.count({ where: { status: 'approved' } }),
+        ParkingLot.count({ where: { status: 'pending' } }),
+      ]);
 
-    // Use SQL SUM instead of loading all records into memory
-    const revenueResult = await Booking.findOne({
+    const revenueResult = (await Booking.findOne({
       attributes: [[sequelize.fn('SUM', sequelize.col('totalAmount')), 'totalRevenue']],
-      where: { status: 'confirmed' },
+      where: { status: { [Op.in]: [...REVENUE_STATUSES] } },
       raw: true,
-    }) as any;
-    const totalRevenue = parseFloat(revenueResult?.totalRevenue || '0');
+    })) as unknown as { totalRevenue?: string | null } | null;
+    const totalRevenue = Number(parseFloat(revenueResult?.totalRevenue || '0').toFixed(2));
+
+    const [settledBookings, expiredHolds] = await Promise.all([
+      Booking.count({ where: { status: { [Op.in]: [...REVENUE_STATUSES] } } }),
+      Booking.count({ where: { status: 'EXPIRED' } }),
+    ]);
+    const holdDenominator = settledBookings + expiredHolds;
+    const holdConversionRate =
+      holdDenominator > 0 ? Number(((settledBookings / holdDenominator) * 100).toFixed(1)) : 100;
 
     const pendingLots = await ParkingLot.findAll({
       where: { status: 'pending' },
       include: [{ model: User, as: 'owner', attributes: ['id', 'name', 'email'] }],
+      order: [['createdAt', 'ASC']],
     });
 
-    // Exclude password from recentUsers
-    const recentUsers = await User.findAll({
-      attributes: ['id', 'name', 'email', 'role', 'createdAt'],
-      order: [['createdAt', 'DESC']],
-      limit: 10,
-    });
+    const pendingWithCapacity = await Promise.all(
+      pendingLots.map(async (lot) => {
+        const slotCount = await Slot.count({ where: { lotId: lot.id } });
+        return { ...lot.toPublicJSON(), totalSlots: slotCount };
+      })
+    );
 
     res.status(200).json({
       totalUsers,
+      driverCount,
+      ownerCount,
       totalLots,
+      approvedLots,
+      pendingCount,
       totalRevenue,
-      pendingLots,
-      recentUsers,
+      holdConversionRate,
+      expiredHolds,
+      pendingLots: pendingWithCapacity,
     });
-  } catch (error) {
-    console.error('Get admin stats error:', error);
-    res.status(500).json({ message: 'Server Error' });
+  } catch (err) {
+    next(err);
   }
 };
 
-export const getAllLots = async (req: AuthRequest, res: Response): Promise<void> => {
+export const getAllLots = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const lots = await ParkingLot.findAll({
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
+    const status = typeof req.query.status === 'string' && req.query.status !== 'all' ? req.query.status : undefined;
+
+    const where: Record<string, any> = {};
+    if (status) where.status = status;
+
+    const { rows, count } = await ParkingLot.findAndCountAll({
+      where,
       include: [{ model: User, as: 'owner', attributes: ['id', 'name', 'email'] }],
       order: [['createdAt', 'DESC']],
+      limit,
+      offset: (page - 1) * limit,
     });
-    res.status(200).json(lots);
-  } catch (error) {
-    console.error('Get all lots error:', error);
-    res.status(500).json({ message: 'Server Error' });
+
+    const items = await Promise.all(
+      rows.map(async (lot) => {
+        const totalSlots = await Slot.count({ where: { lotId: lot.id } });
+        return { ...lot.toPublicJSON(), totalSlots };
+      })
+    );
+
+    res.status(200).json({
+      items,
+      pagination: { page, limit, total: count, totalPages: Math.max(1, Math.ceil(count / limit)) },
+    });
+  } catch (err) {
+    next(err);
   }
 };
 
-export const updateLotStatus = async (req: AuthRequest, res: Response): Promise<void> => {
+export const updateLotStatus = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { id } = req.params;
-    const { status } = req.body;
+    const id = Number(req.params.id);
+    const { status, rejectionReason } = req.body as {
+      status: 'approved' | 'rejected' | 'pending';
+      rejectionReason?: string;
+    };
 
-    if (!['approved', 'rejected', 'pending'].includes(status)) {
-      res.status(400).json({ message: 'Invalid status' });
-      return;
-    }
-
-    const lot = await ParkingLot.findByPk(id as string);
-    if (!lot) {
-      res.status(404).json({ message: 'Lot not found' });
-      return;
-    }
+    const lot = await ParkingLot.findByPk(id);
+    if (!lot) throw new NotFoundError('Parking lot not found');
 
     lot.status = status;
+    lot.rejectionReason = status === 'rejected' ? rejectionReason || 'Does not meet verification criteria' : null;
     await lot.save();
 
-    res.status(200).json({ message: `Lot status updated to ${status}`, lot });
-  } catch (error) {
-    console.error('Update lot status error:', error);
-    res.status(500).json({ message: 'Server Error' });
+    res.status(200).json({ message: `Lot status updated to ${status}`, lot: lot.toPublicJSON() });
+  } catch (err) {
+    next(err);
   }
 };
 
-export const getAllUsers = async (req: AuthRequest, res: Response): Promise<void> => {
+export const getAllUsers = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const users = await User.findAll({
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
+
+    const { rows, count } = await User.findAndCountAll({
       attributes: ['id', 'name', 'email', 'role', 'createdAt'],
       order: [['createdAt', 'DESC']],
+      limit,
+      offset: (page - 1) * limit,
     });
-    res.status(200).json(users);
-  } catch (error) {
-    console.error('Get all users error:', error);
-    res.status(500).json({ message: 'Server Error' });
+
+    res.status(200).json({
+      items: rows,
+      pagination: { page, limit, total: count, totalPages: Math.max(1, Math.ceil(count / limit)) },
+    });
+  } catch (err) {
+    next(err);
   }
 };

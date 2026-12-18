@@ -1,15 +1,14 @@
 import { Router } from 'express';
 import { createLot, getApprovedLots, getLotById } from '../controllers/lot.controller';
-import { verifyToken } from '../middleware/verifyToken';
+import { optionalAuth, verifyToken } from '../middleware/verifyToken';
 import { requireRole } from '../middleware/requireRole';
+import { validate } from '../middleware/validate';
+import { createLotSchema, searchLotsSchema } from '../validators/schemas';
 
 const router = Router();
 
-// Public routes
-router.get('/', getApprovedLots);
-router.get('/:id', getLotById);
-
-// Protected routes (Owner only)
-router.post('/', verifyToken, requireRole(['owner', 'admin']), createLot);
+router.get('/', validate(searchLotsSchema), getApprovedLots);
+router.get('/:id', optionalAuth, getLotById);
+router.post('/', verifyToken, requireRole(['owner', 'admin']), validate(createLotSchema), createLot);
 
 export default router;

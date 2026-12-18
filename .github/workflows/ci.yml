@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  server-sqlite:
+    name: Server Typecheck, Unit & SQLite Integration Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run bench
+      - run: npm run build
+
+  server-mysql:
+    name: Server Umzug Migrations & InnoDB FOR UPDATE Concurrency Tests (MySQL 8.4)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: parkit_ci_root
+          MYSQL_DATABASE: parkit_ci
+          MYSQL_USER: parkit
+          MYSQL_PASSWORD: parkit_ci_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u parkit -pparkit_ci_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: server
+    env:
+      DATABASE_URL: mysql://parkit:parkit_ci_password@127.0.0.1:3306/parkit_ci
+      JWT_SECRET: ci_mysql_jwt_access_secret_at_least_32_characters
+      JWT_REFRESH_SECRET: ci_mysql_jwt_refresh_secret_at_least_32_characters
+      QR_SIGNING_SECRET: ci_mysql_qr_hmac_secret_at_least_32_characters
+      ALLOW_MOCK_PAYMENTS: "true"
+      AUTO_SEED_DEMO: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run db:migrate
+      - run: npm run db:migrate:status
+      - run: npm test
+
+  client:
+    name: Client Lint, Typecheck & Production Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

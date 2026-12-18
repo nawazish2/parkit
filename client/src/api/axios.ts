@@ -1,10 +1,14 @@
-import axios from 'axios';
+import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
+
+export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001/api';
+export const SOCKET_BASE_URL =
+  import.meta.env.VITE_SOCKET_URL || API_BASE_URL.replace(/\/api\/?$/, '');
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5001/api',
+  baseURL: API_BASE_URL,
+  withCredentials: true,
 });
 
-// Automatically attach JWT token to every request
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('parkit_token');
   if (token) {
@@ -13,23 +17,57 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Auto-logout on 401 responses (expired or invalid JWT)
+let refreshPromise: Promise<string | null> | null = null;
+
+async function attemptTokenRefresh(): Promise<string | null> {
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true })
+      .then((res) => {
+        const nextToken = res.data?.token as string | undefined;
+        if (nextToken) {
+          localStorage.setItem('parkit_token', nextToken);
+          if (res.data?.user) {
+            localStorage.setItem('parkit_user', JSON.stringify(res.data.user));
+          }
+          window.dispatchEvent(new CustomEvent('parkit:auth-refreshed', { detail: res.data }));
+          return nextToken;
+        }
+        return null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      // Clear stale auth state
+  async (error: AxiosError) => {
+    const original = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+
+    if (
+      error.response?.status === 401 &&
+      original &&
+      !original._retry &&
+      !original.url?.includes('/auth/login') &&
+      !original.url?.includes('/auth/register') &&
+      !original.url?.includes('/auth/refresh')
+    ) {
+      original._retry = true;
+      const newToken = await attemptTokenRefresh();
+      if (newToken) {
+        original.headers.Authorization = `Bearer ${newToken}`;
+        return api(original);
+      }
+
       localStorage.removeItem('parkit_token');
       localStorage.removeItem('parkit_user');
-      // Redirect to login if not already there
-      if (
-        window.location.pathname !== '/login' &&
-        window.location.pathname !== '/register' &&
-        window.location.pathname !== '/'
-      ) {
-        window.location.href = '/login';
-      }
+      window.dispatchEvent(new CustomEvent('parkit:auth-expired'));
     }
+
     return Promise.reject(error);
   }
 );

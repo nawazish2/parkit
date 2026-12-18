@@ -1,52 +1,50 @@
-import { Request, Response } from 'express';
+import { NextFunction, Response } from 'express';
+import { AuthRequest } from '../middleware/verifyToken';
 import { Slot } from '../models/Slot';
 import { ParkingLot } from '../models/ParkingLot';
-import { AuthRequest } from '../middleware/verifyToken';
-import { broadcastSlotUpdate } from '../socket';
+import { broadcastBayUpdate } from '../socket';
+import * as lotService from '../services/lot.service';
+import { ForbiddenError, NotFoundError } from '../errors/AppError';
 
-export const getSlotsByLotId = async (req: Request, res: Response): Promise<void> => {
+export const getSlotsByLotId = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { lotId } = req.params;
-    const slots = await Slot.findAll({
-      where: { lotId },
-      order: [['slotNumber', 'ASC']],
-    });
+    const lotId = Number(req.params.lotId);
+    const startTime = typeof req.query.startTime === 'string' ? req.query.startTime : undefined;
+    const endTime = typeof req.query.endTime === 'string' ? req.query.endTime : undefined;
+    const slots = await lotService.getLotSlotsForWindow(lotId, startTime, endTime, req.user);
     res.status(200).json(slots);
-  } catch (error) {
-    res.status(500).json({ message: 'Server Error', error });
+  } catch (err) {
+    next(err);
   }
 };
 
-export const updateSlotAvailability = async (req: AuthRequest, res: Response): Promise<void> => {
+export const updateSlotStatus = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { id } = req.params;
-    const { isAvailable } = req.body;
+    const id = Number(req.params.id);
+    const { status } = req.body as { status: 'ACTIVE' | 'MAINTENANCE' };
 
-    const slot = await Slot.findByPk(Number(id), {
+    const slot = await Slot.findByPk(id, {
       include: [{ model: ParkingLot, as: 'lot' }],
     });
+    if (!slot || !slot.lot) throw new NotFoundError('Parking bay not found');
 
-    if (!slot) {
-      res.status(404).json({ message: 'Slot not found' });
-      return;
+    const lot = slot.lot;
+    if (req.user?.role !== 'admin' && lot.ownerId !== req.user?.id) {
+      throw new ForbiddenError('Not authorized to modify this bay');
     }
 
-    const lot = (slot as any).lot as ParkingLot;
-    const user = req.user;
+    slot.status = status;
+    await slot.save();
 
-    // Only owner of the lot or admin can change availability
-    if (user?.role !== 'admin' && lot.ownerId !== user?.id) {
-      res.status(403).json({ message: 'Not authorized to modify this slot' });
-      return;
-    }
-
-    await slot.update({ isAvailable });
-
-    // Broadcast real-time update so drivers see it instantly
-    broadcastSlotUpdate(lot.id, slot.id, isAvailable);
+    broadcastBayUpdate({
+      lotId: lot.id,
+      slotId: slot.id,
+      state: status === 'MAINTENANCE' ? 'MAINTENANCE' : 'FREE',
+      holdExpiresAt: null,
+    });
 
     res.status(200).json(slot);
-  } catch (error) {
-    res.status(500).json({ message: 'Server Error', error });
+  } catch (err) {
+    next(err);
   }
 };
