@@ -121,11 +121,10 @@ export const migration003V1ToV2Backfill = {
     const dialect = qi.sequelize.getDialect();
     if (dialect === 'mysql') {
       await qi.sequelize.query(
-        "ALTER TABLE bookings MODIFY COLUMN status ENUM('HELD','CONFIRMED','CHECKED_IN','COMPLETED','CANCELLED','EXPIRED','pending','confirmed','cancelled') NOT NULL DEFAULT 'HELD';"
+        "ALTER TABLE bookings MODIFY COLUMN status VARCHAR(32) NOT NULL DEFAULT 'HELD';"
       );
-      await qi.sequelize.query("UPDATE bookings SET status = 'CONFIRMED' WHERE status = 'confirmed';");
-      await qi.sequelize.query("UPDATE bookings SET status = 'CANCELLED' WHERE status = 'cancelled';");
-      await qi.sequelize.query("UPDATE bookings SET status = 'EXPIRED' WHERE status = 'pending';");
+      await qi.sequelize.query("UPDATE bookings SET status = UPPER(status);");
+      await qi.sequelize.query("UPDATE bookings SET status = 'EXPIRED' WHERE status = 'PENDING';");
       await qi.sequelize.query(
         "ALTER TABLE bookings MODIFY COLUMN status ENUM('HELD','CONFIRMED','CHECKED_IN','COMPLETED','CANCELLED','EXPIRED') NOT NULL DEFAULT 'HELD';"
       );
