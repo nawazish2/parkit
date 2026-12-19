@@ -4,6 +4,7 @@ import { migration001InitialSchema } from './migrations/001_initial_schema';
 import { migration002RefreshTokenFamily } from './migrations/002_refresh_token_family';
 import { migration003V1ToV2Backfill } from './migrations/003_v1_to_v2_column_backfill';
 import { migration004BackfillLegacyLotGeo } from './migrations/004_backfill_legacy_lot_geo';
+import { migration005NormalizeProdCodesAndCities } from './migrations/005_normalize_prod_codes_and_cities';
 import { logger } from '../lib/logger';
 
 export function createMigrator(sequelize: Sequelize) {
@@ -13,6 +14,7 @@ export function createMigrator(sequelize: Sequelize) {
       migration002RefreshTokenFamily,
       migration003V1ToV2Backfill,
       migration004BackfillLegacyLotGeo,
+      migration005NormalizeProdCodesAndCities,
     ],
     context: sequelize.getQueryInterface(),
     storage: new SequelizeStorage({ sequelize, tableName: 'SequelizeMeta' }),
